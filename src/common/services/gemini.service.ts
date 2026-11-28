@@ -96,6 +96,9 @@ export interface SundayReviewShortsContext {
   gameComparisons: ShortsGameMatchComparison[];
 }
 
+export const SHORTS_LEGAL_DISCLAIMER =
+  '[법적 고지 및 면책 조항] 본 영상과 채널에서 제공하는 모든 로또 번호 추천 및 통계 분석은 과거 공공 데이터를 바탕으로 한 단순 참고·엔터테인먼트용 콘텐츠이며, 실제 동행복권 추첨 및 당첨 결과와는 전혀 관계가 없습니다. 로또 추첨은 매 회차 완전한 독립 확률 시행으로 당첨을 보장하지 않으며, 구매 및 선택에 따른 어떠한 금전적·법적 책임도 지지 않습니다.';
+
 @Injectable()
 export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
@@ -318,6 +321,8 @@ ${ctx.analyzedGames
         '데이터로 분석하는 스마트한 로또 플랫폼 핵또(Hactto)',
         'https://hactto.com',
         '',
+        SHORTS_LEGAL_DISCLAIMER,
+        '',
         '#로또 #로또상식 #핵또 #hactto #로또확률 #Shorts',
       ].join('\n'),
       tags: ['로또', '로또상식', '핵또', 'hactto', '로또확률', 'Shorts'],
@@ -478,6 +483,8 @@ ${ctx.analyzedGames
         '일요일에는 이번 추천 번호 5조합과 실제 당첨번호 대조 분석 영상이 업로드됩니다!',
         '지금 나만의 고정수·제외수 맞춤 번호를 생성해 보세요: https://hactto.com',
         '',
+        SHORTS_LEGAL_DISCLAIMER,
+        '',
         `#로또${ctx.episode}회 #로또번호추천 #핵또 #hactto #로또예상번호 #Shorts`,
       ].join('\n'),
       tags: [
@@ -622,6 +629,8 @@ ${ctx.analyzedGames
         ),
         '',
         '상세 알고리즘 신뢰도 순위와 다음 회차 예측은 핵또에서 확인하세요: https://hactto.com',
+        '',
+        SHORTS_LEGAL_DISCLAIMER,
         '',
         `#로또${ctx.episode}회당첨번호 #로또분석 #핵또 #hactto #로또복기 #Shorts`,
       ].join('\n'),

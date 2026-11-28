@@ -24,6 +24,7 @@ import {
   GoogleTtsService,
   SHORTS_FPS,
 } from '../infrastructure/services/google-tts.service';
+import { SHORTS_LEGAL_DISCLAIMER } from '../../../common/services/gemini.service';
 
 @ApiTags('- YouTube Shorts Automation')
 @Controller()
@@ -206,11 +207,20 @@ export class YoutubeShortsController {
       }
     }
 
+    let nextDescription = body.description?.trim() || job.description;
+    if (
+      !nextDescription.includes(
+        '실제 동행복권 추첨 및 당첨 결과와는 전혀 관계가 없습니다',
+      )
+    ) {
+      nextDescription = `${nextDescription}\n\n${SHORTS_LEGAL_DISCLAIMER}`;
+    }
+
     const updated = await prisma.youtubeShortsJob.update({
       where: { id },
       data: {
         title: body.title?.trim() || job.title,
-        description: body.description?.trim() || job.description,
+        description: nextDescription,
         tags: Array.isArray(body.tags) ? JSON.stringify(body.tags) : job.tags,
         manifestJson: JSON.stringify(manifest),
         totalFrames: manifest.totalFrames || job.totalFrames,
