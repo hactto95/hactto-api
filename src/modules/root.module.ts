@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module';
 import { MailModule } from './mail/mail.module';
 
 import { PolicyModule } from './policy/policy.module';
+import { YoutubeShortsModule } from './youtube-shorts/youtube-shorts.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { PolicyModule } from './policy/policy.module';
     AuthModule,
     MailModule,
     PolicyModule,
+    YoutubeShortsModule,
   ],
   providers: [],
   exports: [
@@ -25,6 +27,7 @@ import { PolicyModule } from './policy/policy.module';
     UserModule,
     ManagerModule,
     PolicyModule,
+    YoutubeShortsModule,
   ],
 })
 export class RootModule {}
