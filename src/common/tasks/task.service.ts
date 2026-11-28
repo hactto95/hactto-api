@@ -579,7 +579,7 @@ export class TaskService {
         take: 2,
       });
 
-      const owner = process.env.GITHUB_REPO_OWNER || 'soowan95';
+      const owner = process.env.GITHUB_REPO_OWNER || 'hactto95';
       const repo = process.env.GITHUB_CLIENT_REPO || 'hactto-client';
       const ref = process.env.GITHUB_WORKFLOW_REF || 'dev';
 
