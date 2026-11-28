@@ -26,6 +26,79 @@ export interface LottoBriefingContext {
   };
 }
 
+export interface ShortsGeneratedScene {
+  id: string;
+  type: 'INTRO' | 'BODY' | 'OUTRO';
+  narration: string;
+  subtitle: string;
+  minDurationMs?: number;
+  visualData?: Record<string, any>;
+}
+
+export interface ShortsScriptGenerationResult {
+  title: string;
+  description: string;
+  tags: string[];
+  scenes: ShortsGeneratedScene[];
+}
+
+export interface TuesdayTriviaShortsContext {
+  episode: number;
+  trivia: {
+    id: string;
+    categoryLabel: string;
+    difficulty: string;
+    question: string;
+    options: string[];
+    answer: string;
+    funFactTitle: string;
+    explanation: string;
+  };
+}
+
+export interface FridayRecommendShortsContext {
+  episode: number;
+  prevRound: number;
+  prevWinningNumbers: number[];
+  prevBonusNumber: number;
+  recentHotNumbers: number[];
+  recentColdNumbers: number[];
+  recommendedGames: AnalyzedGameInfo[];
+  bestPickGame: {
+    label: string;
+    numbers: number[];
+    sourceName: string;
+    reason: string;
+  };
+}
+
+export interface ShortsGameMatchComparison {
+  label: string;
+  sourceName: string;
+  numbers: number[];
+  matchedNumbers: number[];
+  bonusMatched: boolean;
+  nearMissNumbers: number[];
+  matchCount: number;
+  rankLabel: string;
+}
+
+export interface SundayReviewShortsContext {
+  episode: number;
+  winningNumbers: number[];
+  bonusNumber: number;
+  oddEvenRatio: string;
+  highLowRatio: string;
+  sumTotal: number;
+  acValue: number;
+  carryOverNumbers: number[];
+  consecutivePairs: string[];
+  gameComparisons: ShortsGameMatchComparison[];
+}
+
+export const SHORTS_LEGAL_DISCLAIMER =
+  '[법적 고지 및 면책 조항] 본 영상과 채널에서 제공하는 모든 로또 번호 추천 및 통계 분석은 과거 공공 데이터를 바탕으로 한 단순 참고·엔터테인먼트용 콘텐츠이며, 실제 동행복권 추첨 및 당첨 결과와는 전혀 관계가 없습니다. 로또 추첨은 매 회차 완전한 독립 확률 시행으로 당첨을 보장하지 않으며, 구매 및 선택에 따른 어떠한 금전적·법적 책임도 지지 않습니다.';
+
 @Injectable()
 export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
@@ -229,5 +302,479 @@ ${ctx.analyzedGames
     content = this.stripMarkdown(content);
 
     return { title, content };
+  }
+
+  /**
+   * 화요일(TUE_TRIVIA): 로또 관련 재미난 상식 숏츠 대본 생성
+   */
+  async generateTuesdayTriviaShorts(
+    ctx: TuesdayTriviaShortsContext,
+  ): Promise<ShortsScriptGenerationResult> {
+    const cleanQuestion = ctx.trivia.question.replace(/ㅁ+/g, '몇 ');
+    const fallback: ShortsScriptGenerationResult = {
+      title: `${ctx.trivia.funFactTitle} | 핵또 로또 상식 #Shorts`,
+      description: [
+        `[${ctx.trivia.categoryLabel}] ${ctx.trivia.funFactTitle}`,
+        '',
+        ctx.trivia.explanation,
+        '',
+        '데이터로 분석하는 스마트한 로또 플랫폼 핵또(Hactto)',
+        'https://hactto.com',
+        '',
+        SHORTS_LEGAL_DISCLAIMER,
+        '',
+        '#로또 #로또상식 #핵또 #hactto #로또확률 #Shorts',
+      ].join('\n'),
+      tags: ['로또', '로또상식', '핵또', 'hactto', '로또확률', 'Shorts'],
+      scenes: [
+        {
+          id: 'tue-intro',
+          type: 'INTRO',
+          narration: `로또 상식 퀴즈! ${cleanQuestion} 3초 안에 맞춰보세요!`,
+          subtitle: `Q. ${ctx.trivia.question}`,
+          minDurationMs: 4500,
+          visualData: {
+            phase: 'QUESTION',
+            categoryLabel: ctx.trivia.categoryLabel,
+            difficulty: ctx.trivia.difficulty,
+            question: ctx.trivia.question,
+            options: ctx.trivia.options,
+          },
+        },
+        {
+          id: 'tue-answer',
+          type: 'BODY',
+          narration: `정답은 바로 ${ctx.trivia.answer}입니다! ${ctx.trivia.funFactTitle}`,
+          subtitle: `정답: ${ctx.trivia.answer} — ${ctx.trivia.funFactTitle}`,
+          minDurationMs: 4000,
+          visualData: {
+            phase: 'ANSWER',
+            answer: ctx.trivia.answer,
+            funFactTitle: ctx.trivia.funFactTitle,
+            options: ctx.trivia.options,
+          },
+        },
+        {
+          id: 'tue-explanation',
+          type: 'BODY',
+          narration: ctx.trivia.explanation,
+          subtitle: ctx.trivia.explanation,
+          minDurationMs: 6500,
+          visualData: {
+            phase: 'EXPLANATION',
+            funFactTitle: ctx.trivia.funFactTitle,
+            explanation: ctx.trivia.explanation,
+          },
+        },
+        {
+          id: 'scene-outro',
+          type: 'OUTRO',
+          narration:
+            '데이터로 분석하는 스마트한 로또, 지금 검색창에 hactto.com 을 입력하세요!',
+          subtitle:
+            '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
+          minDurationMs: 5000,
+          visualData: {
+            phase: 'OUTRO',
+            domain: 'hactto.com',
+          },
+        },
+      ],
+    };
+
+    const prompt = `
+당신은 유튜브 숏츠 조회수 100만을 만드는 핵또(Hactto) 공식 AI 크리에이터입니다.
+아래 [로또 상식 데이터]를 바탕으로 30~40초 분량의 흥미진진한 화요일 로또 상식 숏츠 대본을 JSON 형식으로만 응답하세요.
+
+[로또 상식 데이터]
+- 카테고리: ${ctx.trivia.categoryLabel} (난이도: ${ctx.trivia.difficulty})
+- 퀴즈 질문: ${ctx.trivia.question}
+- 보기: ${ctx.trivia.options.join(', ')}
+- 정답: ${ctx.trivia.answer}
+- 핵심 팩트: ${ctx.trivia.funFactTitle}
+- 상세 해설: ${ctx.trivia.explanation}
+
+[필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
+{
+  "title": "호기심을 자극하는 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
+  "introNarration": "시청자의 스크롤을 멈추게 하는 강렬한 질문과 3초 카운트다운 멘트 (60자 이내)",
+  "introSubtitle": "화면에 표시할 핵심 질문 자막 (45자 이내)",
+  "answerNarration": "정답 공개 및 놀라운 팩트 한 줄 요약 나레이션 (60자 이내)",
+  "answerSubtitle": "정답 강조 자막 (40자 이내)",
+  "explanationNarration": "시청자가 무릎을 탁 치게 만드는 재미있고 쉬운 배경 설명 나레이션 (110자 이내)",
+  "explanationSubtitle": "핵심 해설 자막 요약 (70자 이내)"
+}
+`.trim();
+
+    try {
+      const parsed = await this.callGeminiJson<{
+        title?: string;
+        introNarration?: string;
+        introSubtitle?: string;
+        answerNarration?: string;
+        answerSubtitle?: string;
+        explanationNarration?: string;
+        explanationSubtitle?: string;
+      }>(prompt);
+
+      if (parsed) {
+        if (parsed.title) fallback.title = parsed.title.slice(0, 95);
+        if (parsed.introNarration)
+          fallback.scenes[0].narration = parsed.introNarration;
+        if (parsed.introSubtitle)
+          fallback.scenes[0].subtitle = parsed.introSubtitle;
+        if (parsed.answerNarration)
+          fallback.scenes[1].narration = parsed.answerNarration;
+        if (parsed.answerSubtitle)
+          fallback.scenes[1].subtitle = parsed.answerSubtitle;
+        if (parsed.explanationNarration)
+          fallback.scenes[2].narration = parsed.explanationNarration;
+        if (parsed.explanationSubtitle)
+          fallback.scenes[2].subtitle = parsed.explanationSubtitle;
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Tuesday trivia shorts Gemini enhancement skipped, using structured fallback: ${err?.message || err}`,
+      );
+    }
+
+    return fallback;
+  }
+
+  /**
+   * 금요일(FRI_RECOMMEND): 금주 로또 번호 5조합 추천 숏츠 대본 생성
+   */
+  async generateFridayRecommendShorts(
+    ctx: FridayRecommendShortsContext,
+  ): Promise<ShortsScriptGenerationResult> {
+    const hotPreview = ctx.recentHotNumbers.slice(0, 4).join(', ') || '집계 중';
+    const coldPreview =
+      ctx.recentColdNumbers.slice(0, 4).join(', ') || '집계 중';
+
+    const gameScenes: ShortsGeneratedScene[] = ctx.recommendedGames.map(
+      (game, idx) => ({
+        id: `fri-game-${idx + 1}`,
+        type: 'BODY',
+        narration: `${game.label}, ${game.sourceName} 추천 번호는 ${game.numbers.join(', ')}번입니다.`,
+        subtitle: `${game.label} [${game.sourceName}]: ${game.numbers.join(' · ')}`,
+        minDurationMs: 3600,
+        visualData: {
+          phase: 'GAME_CARD',
+          gameIndex: idx,
+          label: game.label,
+          numbers: game.numbers,
+          sourceName: game.sourceName,
+          description: game.description,
+          isBestPick: game.label === ctx.bestPickGame.label,
+        },
+      }),
+    );
+
+    const fallback: ShortsScriptGenerationResult = {
+      title: `제 ${ctx.episode}회 로또 AI 추천 5조합 & 원픽 번호 전격 공개! #Shorts`,
+      description: [
+        `제 ${ctx.episode}회 동행복권 로또 대비 핵또(Hactto) AI 알고리즘 추천 5조합!`,
+        '',
+        ...ctx.recommendedGames.map(
+          (g) => `- ${g.label} (${g.sourceName}): ${g.numbers.join(', ')}`,
+        ),
+        `- 이번 주 AI 원픽: ${ctx.bestPickGame.label} (${ctx.bestPickGame.numbers.join(', ')})`,
+        '',
+        '일요일에는 이번 추천 번호 5조합과 실제 당첨번호 대조 분석 영상이 업로드됩니다!',
+        '지금 나만의 고정수·제외수 맞춤 번호를 생성해 보세요: https://hactto.com',
+        '',
+        SHORTS_LEGAL_DISCLAIMER,
+        '',
+        `#로또${ctx.episode}회 #로또번호추천 #핵또 #hactto #로또예상번호 #Shorts`,
+      ].join('\n'),
+      tags: [
+        `로또${ctx.episode}회`,
+        '로또번호추천',
+        '로또예상번호',
+        '핵또',
+        'hactto',
+        'Shorts',
+      ],
+      scenes: [
+        {
+          id: 'fri-intro',
+          type: 'INTRO',
+          narration: `이번 주 토요일 제 ${ctx.episode}회 로또! 최근 5회차 핫볼 ${hotPreview}번 흐름까지 반영한 핵또 AI 추천 5조합을 지금 공개합니다!`,
+          subtitle: `제 ${ctx.episode}회 핵또 AI 추천 5조합 전격 공개!`,
+          minDurationMs: 4200,
+          visualData: {
+            phase: 'INTRO',
+            episode: ctx.episode,
+            hotNumbers: ctx.recentHotNumbers.slice(0, 5),
+            coldNumbers: ctx.recentColdNumbers.slice(0, 5),
+          },
+        },
+        ...gameScenes,
+        {
+          id: 'fri-best-pick',
+          type: 'BODY',
+          narration: `이번 주 핵또 AI의 원픽은 ${ctx.bestPickGame.label}! 지금 화면을 캡처해 두시고 일요일 당첨 결과 분석에서 함께 확인해 보세요!`,
+          subtitle: `AI 원픽: ${ctx.bestPickGame.label} (${ctx.bestPickGame.numbers.join(' · ')}) — 화면 캡처 필수!`,
+          minDurationMs: 4500,
+          visualData: {
+            phase: 'SUMMARY_CAPTURE',
+            episode: ctx.episode,
+            bestPickGame: ctx.bestPickGame,
+            allGames: ctx.recommendedGames,
+          },
+        },
+        {
+          id: 'scene-outro',
+          type: 'OUTRO',
+          narration:
+            '데이터로 분석하는 스마트한 로또, 지금 검색창에 hactto.com 을 입력하세요!',
+          subtitle:
+            '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
+          minDurationMs: 5000,
+          visualData: {
+            phase: 'OUTRO',
+            domain: 'hactto.com',
+          },
+        },
+      ],
+    };
+
+    const prompt = `
+당신은 핵또(Hactto) 공식 AI 로또 분석 크리에이터입니다.
+제 ${ctx.episode}회 로또 추첨을 앞둔 금요일 번호 추천 숏츠의 인트로와 원픽 마무리 멘트를 JSON으로 작성해 주세요.
+
+[데이터]
+- 대상 회차: 제 ${ctx.episode}회
+- 최근 5회차 다출현 HOT 볼: ${hotPreview}
+- 최근 5회차 미출현 COLD 볼: ${coldPreview}
+- AI 원픽 조합: ${ctx.bestPickGame.label} (${ctx.bestPickGame.numbers.join(', ')}) - ${ctx.bestPickGame.sourceName} (${ctx.bestPickGame.reason})
+
+[필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
+{
+  "title": "제 ${ctx.episode}회 로또 번호 추천 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
+  "introNarration": "금요일 저녁 시청자의 기대감을 끌어올리는 오프닝 나레이션 (75자 이내)",
+  "introSubtitle": "오프닝 핵심 자막 (42자 이내)",
+  "bestPickNarration": "원픽 조합 선정 이유와 화면 캡처 및 일요일 결과 확인 유도 나레이션 (85자 이내)"
+}
+`.trim();
+
+    try {
+      const parsed = await this.callGeminiJson<{
+        title?: string;
+        introNarration?: string;
+        introSubtitle?: string;
+        bestPickNarration?: string;
+      }>(prompt);
+
+      if (parsed) {
+        if (parsed.title) fallback.title = parsed.title.slice(0, 95);
+        if (parsed.introNarration)
+          fallback.scenes[0].narration = parsed.introNarration;
+        if (parsed.introSubtitle)
+          fallback.scenes[0].subtitle = parsed.introSubtitle;
+        const summaryIdx = fallback.scenes.length - 2;
+        if (parsed.bestPickNarration && summaryIdx >= 1) {
+          fallback.scenes[summaryIdx].narration = parsed.bestPickNarration;
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Friday recommend shorts Gemini enhancement skipped, using structured fallback: ${err?.message || err}`,
+      );
+    }
+
+    return fallback;
+  }
+
+  /**
+   * 일요일(SUN_REVIEW): 금요일 추천 5조합 적중 결과 및 실제 당첨번호 분석 숏츠 대본 생성
+   */
+  async generateSundayReviewShorts(
+    ctx: SundayReviewShortsContext,
+  ): Promise<ShortsScriptGenerationResult> {
+    const topMatch = [...ctx.gameComparisons].sort(
+      (a, b) =>
+        b.matchCount - a.matchCount ||
+        Number(b.bonusMatched) - Number(a.bonusMatched) ||
+        b.nearMissNumbers.length - a.nearMissNumbers.length,
+    )[0];
+
+    const totalMatchedBalls = ctx.gameComparisons.reduce(
+      (acc, g) => acc + g.matchCount + (g.bonusMatched ? 1 : 0),
+      0,
+    );
+
+    const matchHighlightNarration = topMatch
+      ? `금요일에 공개한 핵또 추천 5조합 중 ${topMatch.label}에서 ${
+          topMatch.matchCount > 0
+            ? `당첨번호 ${topMatch.matchedNumbers.join(', ')}번이 적중`
+            : '근접 번호 흐름이 포착'
+        }${
+          topMatch.nearMissNumbers.length > 0
+            ? `했고, 아깝게 1 차이로 스쳐간 아차상 번호도 ${topMatch.nearMissNumbers.length}개나 나왔습니다!`
+            : '했습니다!'
+        }`
+      : '금요일 추천 5조합과 실제 당첨번호의 구간별 적중 흐름을 완벽히 복기했습니다.';
+
+    const fallback: ShortsScriptGenerationResult = {
+      title: `제 ${ctx.episode}회 로또 1등 당첨번호 통계 분석 & 금요일 추천번호 적중 결과! #Shorts`,
+      description: [
+        `제 ${ctx.episode}회 로또 실제 당첨번호: ${ctx.winningNumbers.join(', ')} + 보너스 ${ctx.bonusNumber}`,
+        `- 홀짝 비율: ${ctx.oddEvenRatio} | 고저 비율: ${ctx.highLowRatio} | 총합: ${ctx.sumTotal} | AC값: ${ctx.acValue}`,
+        '',
+        '[금요일 추천 5조합 대조 결과]',
+        ...ctx.gameComparisons.map(
+          (g) =>
+            `- ${g.label} (${g.sourceName}): [${g.numbers.join(', ')}] -> ${g.matchCount}개 일치${g.bonusMatched ? '+보너스볼' : ''} (근접수 ${g.nearMissNumbers.length}개)`,
+        ),
+        '',
+        '상세 알고리즘 신뢰도 순위와 다음 회차 예측은 핵또에서 확인하세요: https://hactto.com',
+        '',
+        SHORTS_LEGAL_DISCLAIMER,
+        '',
+        `#로또${ctx.episode}회당첨번호 #로또분석 #핵또 #hactto #로또복기 #Shorts`,
+      ].join('\n'),
+      tags: [
+        `로또${ctx.episode}회당첨번호`,
+        '로또당첨번호분석',
+        '핵또',
+        'hactto',
+        '로또복기',
+        'Shorts',
+      ],
+      scenes: [
+        {
+          id: 'sun-intro',
+          type: 'INTRO',
+          narration: `제 ${ctx.episode}회 로또 1등 당첨번호는 ${ctx.winningNumbers.join(', ')}번, 보너스 볼은 ${ctx.bonusNumber}번입니다! 금요일에 핵또가 추천한 5조합은 과연 몇 개나 맞았을까요?`,
+          subtitle: `제 ${ctx.episode}회 당첨번호: ${ctx.winningNumbers.join(' · ')} + ${ctx.bonusNumber}`,
+          minDurationMs: 5000,
+          visualData: {
+            phase: 'WINNING_NUMBERS',
+            episode: ctx.episode,
+            winningNumbers: ctx.winningNumbers,
+            bonusNumber: ctx.bonusNumber,
+          },
+        },
+        {
+          id: 'sun-stats',
+          type: 'BODY',
+          narration: `이번 회차 핵심 패턴을 보면 홀짝 비율은 ${ctx.oddEvenRatio}, 번호 총합은 ${ctx.sumTotal}, 복잡도 AC값은 ${ctx.acValue}로 나타났습니다.${
+            ctx.carryOverNumbers.length > 0
+              ? ` 직전 회차 이월수는 ${ctx.carryOverNumbers.join(', ')}번이 출현했습니다.`
+              : ''
+          }`,
+          subtitle: `홀짝 ${ctx.oddEvenRatio} · 총합 ${ctx.sumTotal} · 고저 ${ctx.highLowRatio} · AC값 ${ctx.acValue}`,
+          minDurationMs: 5200,
+          visualData: {
+            phase: 'STATS_ANALYSIS',
+            oddEvenRatio: ctx.oddEvenRatio,
+            highLowRatio: ctx.highLowRatio,
+            sumTotal: ctx.sumTotal,
+            acValue: ctx.acValue,
+            carryOverNumbers: ctx.carryOverNumbers,
+            consecutivePairs: ctx.consecutivePairs,
+          },
+        },
+        {
+          id: 'sun-comparison',
+          type: 'BODY',
+          narration: matchHighlightNarration,
+          subtitle: topMatch
+            ? `추천 5조합 대조: 최고 ${topMatch.label} (${topMatch.matchCount}개 적중 / 근접수 ${topMatch.nearMissNumbers.length}개)`
+            : `금요일 추천 5조합 vs 실제 당첨번호 정밀 대조 (누적 ${totalMatchedBalls}볼 적중)`,
+          minDurationMs: 6000,
+          visualData: {
+            phase: 'RECOMMEND_REVIEW',
+            gameComparisons: ctx.gameComparisons,
+            topMatchLabel: topMatch?.label || '게임 A',
+          },
+        },
+        {
+          id: 'scene-outro',
+          type: 'OUTRO',
+          narration:
+            '데이터로 분석하는 스마트한 로또, 지금 검색창에 hactto.com 을 입력하세요!',
+          subtitle:
+            '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
+          minDurationMs: 5000,
+          visualData: {
+            phase: 'OUTRO',
+            domain: 'hactto.com',
+          },
+        },
+      ],
+    };
+
+    const prompt = `
+당신은 핵또(Hactto) 공식 AI 로또 분석 크리에이터입니다.
+제 ${ctx.episode}회 실제 당첨번호 통계와 금요일 추천 5조합의 대조 결과를 요약하는 일요일 복기 숏츠 대본을 JSON으로 작성해 주세요.
+
+[데이터]
+- 제 ${ctx.episode}회 당첨번호: ${ctx.winningNumbers.join(', ')} + 보너스 ${ctx.bonusNumber}
+- 통계: 홀짝 ${ctx.oddEvenRatio}, 고저 ${ctx.highLowRatio}, 총합 ${ctx.sumTotal}, AC값 ${ctx.acValue}, 이월수 [${ctx.carryOverNumbers.join(', ')}]
+- 금요일 추천 5조합 최고 성적: ${topMatch ? `${topMatch.label}(${topMatch.sourceName}) - 적중 [${topMatch.matchedNumbers.join(', ')}], ±1 아차상 [${topMatch.nearMissNumbers.join(', ')}]` : '집계 완료'}
+
+[필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
+{
+  "title": "제 ${ctx.episode}회 당첨번호 분석 및 금요일 추천번호 복기 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
+  "statsNarration": "이번 회차 당첨번호의 홀짝·총합·패턴 특징을 짚어주는 명쾌한 나레이션 (85자 이내)",
+  "comparisonNarration": "금요일 추천 5조합과 실제 당첨번호를 비교하며 적중 번호와 아차상(±1 근접번호)의 흥미로운 포인트를 짚어주는 나레이션 (95자 이내)"
+}
+`.trim();
+
+    try {
+      const parsed = await this.callGeminiJson<{
+        title?: string;
+        statsNarration?: string;
+        comparisonNarration?: string;
+      }>(prompt);
+
+      if (parsed) {
+        if (parsed.title) fallback.title = parsed.title.slice(0, 95);
+        if (parsed.statsNarration)
+          fallback.scenes[1].narration = parsed.statsNarration;
+        if (parsed.comparisonNarration)
+          fallback.scenes[2].narration = parsed.comparisonNarration;
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Sunday review shorts Gemini enhancement skipped, using structured fallback: ${err?.message || err}`,
+      );
+    }
+
+    return fallback;
+  }
+
+  private async callGeminiJson<T>(prompt: string): Promise<T | null> {
+    const apiKey = this.apiKey || process.env.GEMINI_API_KEY;
+    if (!apiKey) return null;
+
+    let response: Response | null = null;
+    try {
+      response = await this.callGeminiApi(
+        this.primaryModel,
+        apiKey,
+        prompt,
+        15000,
+      );
+    } catch {
+      if (this.fallbackModel !== this.primaryModel) {
+        response = await this.callGeminiApi(
+          this.fallbackModel,
+          apiKey,
+          prompt,
+          15000,
+        );
+      }
+    }
+
+    if (!response || !response.ok) return null;
+    const data = await response.json();
+    const rawText: string =
+      data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return null;
+    return JSON.parse(jsonMatch[0]) as T;
   }
 }
