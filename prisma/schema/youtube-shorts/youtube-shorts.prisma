@@ -1,0 +1,50 @@
+enum ShortsDayType {
+  TUE_TRIVIA
+  FRI_RECOMMEND
+  SUN_REVIEW
+}
+
+enum ShortsJobStatus {
+  READY_FOR_REVIEW
+  DISPATCHED
+  RENDERING
+  UPLOADED
+  FAILED
+}
+
+/**
+ * 화/금/일 AI YouTube 숏츠 에피소드 및 렌더링/업로드 상태 관리
+ */
+model YoutubeShortsJob {
+  id                String          @id @default(uuid())
+  episode           Int             // 대상 로또 회차 (화/금: 다가올 추첨 회차, 일: 방금 추첨된 회차)
+  dayType           ShortsDayType   @map("day_type")
+  status            ShortsJobStatus @default(READY_FOR_REVIEW)
+
+  title             String          @db.VarChar(200)
+  description       String          @db.Text
+  tags              String          @db.Text // JSON string array of hashtags
+
+  triviaId          String?         @map("trivia_id") @db.VarChar(50) // 화요일 상식 중복 방지용 ID (예: kr-01)
+  recommendedGames  String?         @map("recommended_games") @db.LongText // 금요일 추천 5조합 JSON (일요일 복기 시 참조)
+  reviewSummary     String?         @map("review_summary") @db.LongText // 일요일 당첨 대조 결과 및 통계 JSON
+
+  manifestJson      String          @map("manifest_json") @db.LongText // Remotion 씬별 자막, durationInFrames, props 매니페스트
+  audioBase64       String?         @map("audio_base64") @db.LongText // 씬별 또는 통합 TTS MP3 Base64 (~300-500KB)
+  totalFrames       Int             @default(1200) @map("total_frames") // 30fps 기준 전체 프레임 수 (마지막 150프레임 아웃트로 포함)
+
+  githubRunId       String?         @map("github_run_id") @db.VarChar(100)
+  youtubeVideoId    String?         @map("youtube_video_id") @db.VarChar(100)
+  errorMessage      String?         @map("error_message") @db.Text
+
+  scheduledUploadAt DateTime?       @map("scheduled_upload_at")
+  dispatchedAt      DateTime?       @map("dispatched_at")
+  uploadedAt        DateTime?       @map("uploaded_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  @@index([episode, dayType])
+  @@index([status])
+  @@index([triviaId])
+  @@map("youtube_shorts_job")
+}

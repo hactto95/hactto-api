@@ -6,6 +6,8 @@ import { FetchRecentWinningNumberCommand } from '../../modules/number/applicatio
 import { FetchWinningShopsCommand } from '../../modules/number/application/commands/fetch-winning-shops.command';
 import { AnalyzeCommand } from '../../modules/lottery-analysis/application/commands/analyze.command';
 import { PublishAiWeeklyBriefingCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-weekly-briefing.command';
+import { GenerateShortsJobCommand } from '../../modules/youtube-shorts/application/commands/generate-shorts-job.command';
+import { ShortsDayType, ShortsJobStatus } from '../../generated/prisma/client';
 import { SystemStatusService } from '../utils/system-status/system-status.service';
 import {
   IHonRepository,
@@ -502,6 +504,119 @@ export class TaskService {
       await this.commandBus.execute(new PublishAiWeeklyBriefingCommand());
     } catch (error) {
       this.logger.error('Failed to publish weekly AI briefing:', error);
+    }
+  }
+
+  @Cron(HacttoCronExpression.TUESDAY_AT_9AM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateTuesdayTriviaShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Tuesday 09:00 AM Lotto Trivia Shorts generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.TUE_TRIVIA),
+      );
+    } catch (error) {
+      this.logger.error('Failed to generate Tuesday Trivia Shorts:', error);
+    }
+  }
+
+  @Cron(HacttoCronExpression.FRIDAY_AT_9AM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateFridayRecommendShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Friday 09:00 AM Lotto Recommendation Shorts generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.FRI_RECOMMEND),
+      );
+    } catch (error) {
+      this.logger.error(
+        'Failed to generate Friday Recommendation Shorts:',
+        error,
+      );
+    }
+  }
+
+  @Cron(HacttoCronExpression.SUNDAY_AT_9_30AM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateSundayReviewShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Sunday 09:30 AM Lotto Winning Review Shorts generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.SUN_REVIEW),
+      );
+    } catch (error) {
+      this.logger.error('Failed to generate Sunday Review Shorts:', error);
+    }
+  }
+
+  @Cron(CronExpression.EVERY_HOUR, {
+    timeZone: 'Asia/Seoul',
+  })
+  async dispatchScheduledYoutubeShorts() {
+    if (process.env.SHORTS_AUTO_UPLOAD_ENABLED !== 'true') return;
+    const pat = process.env.GITHUB_ACTIONS_PAT;
+    if (!pat) return;
+
+    try {
+      const dueJobs = await prisma.youtubeShortsJob.findMany({
+        where: {
+          status: ShortsJobStatus.READY_FOR_REVIEW,
+          scheduledUploadAt: { lte: new Date() },
+        },
+        orderBy: { scheduledUploadAt: 'asc' },
+        take: 2,
+      });
+
+      const owner = process.env.GITHUB_REPO_OWNER || 'soowan95';
+      const repo = process.env.GITHUB_CLIENT_REPO || 'hactto-client';
+      const ref = process.env.GITHUB_WORKFLOW_REF || 'dev';
+
+      for (const job of dueJobs) {
+        const res = await fetch(
+          `https://api.github.com/repos/${owner}/${repo}/actions/workflows/render-youtube-shorts.yml/dispatches`,
+          {
+            method: 'POST',
+            headers: {
+              Accept: 'application/vnd.github+json',
+              Authorization: `Bearer ${pat}`,
+              'X-GitHub-Api-Version': '2022-11-28',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ ref, inputs: { jobId: job.id } }),
+            signal: AbortSignal.timeout(15000),
+          },
+        );
+
+        if (res.ok) {
+          await prisma.youtubeShortsJob.update({
+            where: { id: job.id },
+            data: {
+              status: ShortsJobStatus.DISPATCHED,
+              dispatchedAt: new Date(),
+            },
+          });
+          this.logger.log(
+            `Auto-dispatched scheduled YouTube Shorts job ${job.id}`,
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error(
+        'Failed to auto-dispatch scheduled YouTube Shorts:',
+        error,
+      );
     }
   }
 }
