@@ -11,8 +11,8 @@ import {
   SHORTS_FPS,
 } from '../../infrastructure/services/google-tts.service';
 import {
-  LOTTO_TRIVIA_QUESTIONS,
-  pickNextShortsTrivia,
+  pickNextShortsTriviaByDay,
+  TriviaShortsDayType,
 } from '../../domain/constants/lotto-trivia.constants';
 import { getAlgorithmDisplayInfo } from '../../../lottery-analysis/domain/constants/algorithm-display-names';
 import { prisma } from '../../../../libs/prisma';
@@ -65,8 +65,11 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       }
     }
 
-    if (command.dayType === ShortsDayType.TUE_TRIVIA) {
-      return await this.generateTuesdayTriviaJob(targetEpisode);
+    if (
+      command.dayType === ShortsDayType.TUE_TRIVIA ||
+      command.dayType === ShortsDayType.THU_TRIVIA
+    ) {
+      return await this.generateTriviaShortsJob(targetEpisode, command.dayType);
     }
     if (command.dayType === ShortsDayType.FRI_RECOMMEND) {
       return await this.generateFridayRecommendJob(
@@ -77,23 +80,32 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     return await this.generateSundayReviewJob(targetEpisode);
   }
 
-  private async generateTuesdayTriviaJob(episode: number) {
+  private async generateTriviaShortsJob(
+    episode: number,
+    dayType: TriviaShortsDayType,
+  ) {
+    // 가드레일 1: FAILED 상태를 제외한 유효 출제 이력을 조회하여 교차 테마 및 triviaCycle(다회차 순회) 계산
     const usedJobs = await prisma.youtubeShortsJob.findMany({
       where: {
-        dayType: ShortsDayType.TUE_TRIVIA,
+        dayType,
+        status: { not: ShortsJobStatus.FAILED },
         triviaId: { not: null },
       },
-      select: { triviaId: true },
+      select: { triviaId: true, triviaCycle: true },
       orderBy: { createdAt: 'asc' },
     });
 
-    const usedIds = usedJobs
-      .map((j) => j.triviaId)
-      .filter((id): id is string => Boolean(id));
-    const trivia = pickNextShortsTrivia(usedIds) || LOTTO_TRIVIA_QUESTIONS[0];
+    const picked = pickNextShortsTriviaByDay({
+      dayType,
+      history: usedJobs,
+      episode,
+    });
+    const { trivia, triviaCycle } = picked;
 
     const script = await this.geminiService.generateTuesdayTriviaShorts({
       episode,
+      dayType,
+      triviaCycle,
       trivia,
     });
 
@@ -101,9 +113,10 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       script.scenes,
     );
 
+    // 가드레일 3: 화면 표시용 trivia 메타데이터는 LLM 출력에 오염되지 않도록 정적 원본 데이터를 불변 바인딩
     const manifest = {
       version: 1,
-      dayType: ShortsDayType.TUE_TRIVIA,
+      dayType,
       episode,
       fps: SHORTS_FPS,
       width: 1080,
@@ -112,6 +125,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       title: script.title,
       trivia: {
         id: trivia.id,
+        category: trivia.category,
         categoryLabel: trivia.categoryLabel,
         difficulty: trivia.difficulty,
         question: trivia.question,
@@ -119,23 +133,23 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
         answer: trivia.answer,
         funFactTitle: trivia.funFactTitle,
         explanation: trivia.explanation,
+        triviaCycle,
       },
       scenes: ttsResult.scenes,
     };
 
-    const scheduledUploadAt = this.computeDefaultUploadTime(
-      ShortsDayType.TUE_TRIVIA,
-    );
+    const scheduledUploadAt = this.computeDefaultUploadTime(dayType);
 
     const job = await prisma.youtubeShortsJob.create({
       data: {
         episode,
-        dayType: ShortsDayType.TUE_TRIVIA,
+        dayType,
         status: ShortsJobStatus.READY_FOR_REVIEW,
         title: script.title,
         description: script.description,
         tags: JSON.stringify(script.tags),
         triviaId: trivia.id,
+        triviaCycle,
         manifestJson: JSON.stringify(manifest),
         totalFrames: ttsResult.totalFrames,
         scheduledUploadAt,
