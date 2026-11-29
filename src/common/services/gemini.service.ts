@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { sanitizeTriviaNarrationForTts } from '../../modules/youtube-shorts/domain/constants/lotto-trivia.constants';
 
 export interface AnalyzedGameInfo {
   label: string;
@@ -45,8 +46,11 @@ export interface ShortsScriptGenerationResult {
 
 export interface TuesdayTriviaShortsContext {
   episode: number;
+  dayType?: 'TUE_TRIVIA' | 'THU_TRIVIA';
+  triviaCycle?: number;
   trivia: {
     id: string;
+    category?: string;
     categoryLabel: string;
     difficulty: string;
     question: string;
@@ -306,14 +310,42 @@ ${ctx.analyzedGames
   }
 
   /**
-   * 화요일(TUE_TRIVIA): 로또 관련 재미난 상식 숏츠 대본 생성
+   * 화요일(TUE_TRIVIA: 한국로또/세계로또) & 목요일(THU_TRIVIA: 과학·확률/숫자의 신비) 상식 숏츠 대본 생성
    */
   async generateTuesdayTriviaShorts(
     ctx: TuesdayTriviaShortsContext,
   ): Promise<ShortsScriptGenerationResult> {
-    const cleanQuestion = ctx.trivia.question.replace(/ㅁ+/g, '몇 ');
+    const isThursday = ctx.dayType === 'THU_TRIVIA';
+    const cleanQuestion = sanitizeTriviaNarrationForTts(ctx.trivia.question);
+    const seriesLabel = isThursday ? '핵또 과학·수학 상식' : '핵또 로또 상식';
+    const introHook = isThursday ? '로또 과학·수학 퀴즈!' : '로또 상식 퀴즈!';
+    const hashtagLine = isThursday
+      ? '#로또 #로또과학 #로또수학 #로또확률 #숫자상식 #핵또 #hactto #Shorts'
+      : '#로또 #로또상식 #세계로또 #로또역사 #핵또 #hactto #Shorts';
+    const defaultTags = isThursday
+      ? [
+          '로또',
+          '로또과학',
+          '로또수학',
+          '로또확률',
+          '숫자상식',
+          '핵또',
+          'hactto',
+          'Shorts',
+        ]
+      : [
+          '로또',
+          '로또상식',
+          '세계로또',
+          '로또역사',
+          '핵또',
+          'hactto',
+          'Shorts',
+        ];
+    const scenePrefix = isThursday ? 'thu' : 'tue';
+
     const fallback: ShortsScriptGenerationResult = {
-      title: `${ctx.trivia.funFactTitle} | 핵또 로또 상식 #Shorts`,
+      title: `${ctx.trivia.funFactTitle} | ${seriesLabel} #Shorts`,
       description: [
         `[${ctx.trivia.categoryLabel}] ${ctx.trivia.funFactTitle}`,
         '',
@@ -324,14 +356,16 @@ ${ctx.analyzedGames
         '',
         SHORTS_LEGAL_DISCLAIMER,
         '',
-        '#로또 #로또상식 #핵또 #hactto #로또확률 #Shorts',
+        hashtagLine,
       ].join('\n'),
-      tags: ['로또', '로또상식', '핵또', 'hactto', '로또확률', 'Shorts'],
+      tags: defaultTags,
       scenes: [
         {
-          id: 'tue-intro',
+          id: `${scenePrefix}-intro`,
           type: 'INTRO',
-          narration: `로또 상식 퀴즈! ${cleanQuestion} 3초 안에 맞춰보세요!`,
+          narration: sanitizeTriviaNarrationForTts(
+            `${introHook} ${cleanQuestion} 3초 안에 맞춰보세요!`,
+          ),
           subtitle: `Q. ${ctx.trivia.question}`,
           minDurationMs: 3500,
           postSpeechHoldMs: 3000,
@@ -344,9 +378,11 @@ ${ctx.analyzedGames
           },
         },
         {
-          id: 'tue-answer',
+          id: `${scenePrefix}-answer`,
           type: 'BODY',
-          narration: `정답은 바로 ${ctx.trivia.answer}입니다! ${ctx.trivia.funFactTitle}`,
+          narration: sanitizeTriviaNarrationForTts(
+            `정답은 바로 ${ctx.trivia.answer}입니다! ${ctx.trivia.funFactTitle}`,
+          ),
           subtitle: `정답: ${ctx.trivia.answer} — ${ctx.trivia.funFactTitle}`,
           minDurationMs: 4000,
           visualData: {
@@ -357,9 +393,9 @@ ${ctx.analyzedGames
           },
         },
         {
-          id: 'tue-explanation',
+          id: `${scenePrefix}-explanation`,
           type: 'BODY',
-          narration: ctx.trivia.explanation,
+          narration: sanitizeTriviaNarrationForTts(ctx.trivia.explanation),
           subtitle: ctx.trivia.explanation,
           minDurationMs: 6500,
           visualData: {
@@ -384,11 +420,16 @@ ${ctx.analyzedGames
       ],
     };
 
+    const dayThemePersona = isThursday
+      ? '목요일 [추첨 과학·확률 및 숫자의 유래와 신비] 특집'
+      : '화요일 [한국 로또 6/45 및 세계·역사 로또] 특집';
+
     const prompt = `
 당신은 유튜브 숏츠 조회수 100만을 만드는 핵또(Hactto) 공식 AI 크리에이터입니다.
-아래 [로또 상식 데이터]를 바탕으로 30~40초 분량의 흥미진진한 화요일 로또 상식 숏츠 대본을 JSON 형식으로만 응답하세요.
+아래 [상식 퀴즈 데이터]를 바탕으로 30~40초 분량의 흥미진진한 ${dayThemePersona} 숏츠 대본을 JSON 형식으로만 응답하세요.
+주의: 나레이션 대본에는 절대 'ㅁㅁ'나 '□□' 같은 빈칸 기호를 그대로 넣지 말고 '몇' 또는 '무엇' 같은 자연스러운 의문사로 풀어서 작성하세요.
 
-[로또 상식 데이터]
+[상식 퀴즈 데이터]
 - 카테고리: ${ctx.trivia.categoryLabel} (난이도: ${ctx.trivia.difficulty})
 - 퀴즈 질문: ${ctx.trivia.question}
 - 보기: ${ctx.trivia.options.join(', ')}
@@ -399,7 +440,7 @@ ${ctx.analyzedGames
 [필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
 {
   "title": "호기심을 자극하는 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
-  "introNarration": "시청자의 스크롤을 멈추게 하는 강렬한 질문과 3초 카운트다운 멘트 (60자 이내)",
+  "introNarration": "시청자의 스크롤을 멈추게 하는 강렬한 질문과 3초 카운트다운 멘트 (60자 이내, 빈칸 기호 ㅁㅁ 절대 금지)",
   "introSubtitle": "화면에 표시할 핵심 질문 자막 (45자 이내)",
   "answerNarration": "정답 공개 및 놀라운 팩트 한 줄 요약 나레이션 (60자 이내)",
   "answerSubtitle": "정답 강조 자막 (40자 이내)",
@@ -422,21 +463,27 @@ ${ctx.analyzedGames
       if (parsed) {
         if (parsed.title) fallback.title = parsed.title.slice(0, 95);
         if (parsed.introNarration)
-          fallback.scenes[0].narration = parsed.introNarration;
+          fallback.scenes[0].narration = sanitizeTriviaNarrationForTts(
+            parsed.introNarration,
+          );
         if (parsed.introSubtitle)
           fallback.scenes[0].subtitle = parsed.introSubtitle;
         if (parsed.answerNarration)
-          fallback.scenes[1].narration = parsed.answerNarration;
+          fallback.scenes[1].narration = sanitizeTriviaNarrationForTts(
+            parsed.answerNarration,
+          );
         if (parsed.answerSubtitle)
           fallback.scenes[1].subtitle = parsed.answerSubtitle;
         if (parsed.explanationNarration)
-          fallback.scenes[2].narration = parsed.explanationNarration;
+          fallback.scenes[2].narration = sanitizeTriviaNarrationForTts(
+            parsed.explanationNarration,
+          );
         if (parsed.explanationSubtitle)
           fallback.scenes[2].subtitle = parsed.explanationSubtitle;
       }
     } catch (err: any) {
       this.logger.warn(
-        `Tuesday trivia shorts Gemini enhancement skipped, using structured fallback: ${err?.message || err}`,
+        `Trivia shorts (${ctx.dayType || 'TUE_TRIVIA'}) Gemini enhancement skipped, using structured fallback: ${err?.message || err}`,
       );
     }
 

@@ -1,5 +1,6 @@
 enum ShortsDayType {
   TUE_TRIVIA
+  THU_TRIVIA
   FRI_RECOMMEND
   SUN_REVIEW
 }
@@ -13,11 +14,11 @@ enum ShortsJobStatus {
 }
 
 /**
- * 화/금/일 AI YouTube 숏츠 에피소드 및 렌더링/업로드 상태 관리
+ * 화/목/금/일 AI YouTube 숏츠 에피소드 및 렌더링/업로드 상태 관리
  */
 model YoutubeShortsJob {
   id                String          @id @default(uuid())
-  episode           Int             // 대상 로또 회차 (화/금: 다가올 추첨 회차, 일: 방금 추첨된 회차)
+  episode           Int             // 대상 로또 회차 (화/목/금: 다가올 추첨 회차, 일: 방금 추첨된 회차)
   dayType           ShortsDayType   @map("day_type")
   status            ShortsJobStatus @default(READY_FOR_REVIEW)
 
@@ -25,7 +26,8 @@ model YoutubeShortsJob {
   description       String          @db.Text
   tags              String          @db.Text // JSON string array of hashtags
 
-  triviaId          String?         @map("trivia_id") @db.VarChar(50) // 화요일 상식 중복 방지용 ID (예: kr-01)
+  triviaId          String?         @map("trivia_id") @db.VarChar(50) // 화/목 상식 중복 방지용 ID (예: kr-001)
+  triviaCycle       Int             @default(1) @map("trivia_cycle") // 퀴즈 풀 순회 회차 (1 = 1번째 순회, 2 = 2번째 순회 ...)
   recommendedGames  String?         @map("recommended_games") @db.LongText // 금요일 추천 5조합 JSON (일요일 복기 시 참조)
   reviewSummary     String?         @map("review_summary") @db.LongText // 일요일 당첨 대조 결과 및 통계 JSON
 
@@ -44,6 +46,7 @@ model YoutubeShortsJob {
   updatedAt         DateTime        @updatedAt @map("updated_at")
 
   @@index([episode, dayType])
+  @@index([dayType, triviaCycle])
   @@index([status])
   @@index([triviaId])
   @@map("youtube_shorts_job")

@@ -513,7 +513,7 @@ export class TaskService {
   async generateTuesdayTriviaShorts() {
     if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
     this.logger.debug(
-      '🎬 Triggering Tuesday 09:00 AM Lotto Trivia Shorts generation...',
+      '🎬 Triggering Tuesday 09:00 AM Lotto Trivia Shorts (Korea/World Lotto) generation...',
     );
     try {
       await this.commandBus.execute(
@@ -521,6 +521,23 @@ export class TaskService {
       );
     } catch (error) {
       this.logger.error('Failed to generate Tuesday Trivia Shorts:', error);
+    }
+  }
+
+  @Cron(HacttoCronExpression.THURSDAY_AT_9AM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateThursdayTriviaShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Thursday 09:00 AM Lotto Science/Math Trivia Shorts generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.THU_TRIVIA),
+      );
+    } catch (error) {
+      this.logger.error('Failed to generate Thursday Trivia Shorts:', error);
     }
   }
 
