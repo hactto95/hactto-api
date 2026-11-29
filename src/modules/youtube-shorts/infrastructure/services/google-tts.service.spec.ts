@@ -25,7 +25,7 @@ describe('GoogleTtsService', () => {
         id: 'tue-intro',
         type: 'INTRO',
         narration:
-          '로또 1회차 1등 당첨자는 과연 몇 명이었을까요? 3초 안에 맞춰보세요!',
+          '로또 1회차 1등 당첨자는 과연 몇 명이었을까요? 정답은 잠시 후 공개됩니다!',
         subtitle: '로또 1회차 1등 당첨자는 몇 명?',
         visualData: { phase: 'QUESTION' },
       },

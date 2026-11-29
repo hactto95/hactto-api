@@ -364,7 +364,7 @@ ${ctx.analyzedGames
           id: `${scenePrefix}-intro`,
           type: 'INTRO',
           narration: sanitizeTriviaNarrationForTts(
-            `${introHook} ${cleanQuestion} 3초 안에 맞춰보세요!`,
+            `${introHook} ${cleanQuestion} 정답은 잠시 후 공개됩니다!`,
           ),
           subtitle: `Q. ${ctx.trivia.question}`,
           minDurationMs: 3500,
@@ -427,7 +427,7 @@ ${ctx.analyzedGames
     const prompt = `
 당신은 유튜브 숏츠 조회수 100만을 만드는 핵또(Hactto) 공식 AI 크리에이터입니다.
 아래 [상식 퀴즈 데이터]를 바탕으로 30~40초 분량의 흥미진진한 ${dayThemePersona} 숏츠 대본을 JSON 형식으로만 응답하세요.
-주의: 나레이션 대본에는 절대 'ㅁㅁ'나 '□□' 같은 빈칸 기호를 그대로 넣지 말고 '몇' 또는 '무엇' 같은 자연스러운 의문사로 풀어서 작성하세요.
+주의: 나레이션 대본에는 절대 'ㅁㅁ'나 '□□' 같은 빈칸 기호를 그대로 넣지 말고 '몇' 또는 '무엇' 같은 자연스러운 의문사로 풀어서 작성하세요. 또한 화면 카운트다운과의 싱크를 위해 나레이션에 '3초 안에 맞춰보세요' 같은 특정 초(시간) 언급은 절대 넣지 말고 '정답은 잠시 후 공개됩니다!'로 마무리하세요.
 
 [상식 퀴즈 데이터]
 - 카테고리: ${ctx.trivia.categoryLabel} (난이도: ${ctx.trivia.difficulty})
@@ -440,7 +440,7 @@ ${ctx.analyzedGames
 [필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
 {
   "title": "호기심을 자극하는 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
-  "introNarration": "시청자의 스크롤을 멈추게 하는 강렬한 질문과 3초 카운트다운 멘트 (60자 이내, 빈칸 기호 ㅁㅁ 절대 금지)",
+  "introNarration": "시청자의 스크롤을 멈추게 하는 강렬한 질문과 '정답은 잠시 후 공개됩니다!' 마무리 멘트 (60자 이내, 빈칸 기호 ㅁㅁ 및 '3초' 등 초 단위 카운트다운 언급 절대 금지)",
   "introSubtitle": "화면에 표시할 핵심 질문 자막 (45자 이내)",
   "answerNarration": "정답 공개 및 놀라운 팩트 한 줄 요약 나레이션 (60자 이내)",
   "answerSubtitle": "정답 강조 자막 (40자 이내)",

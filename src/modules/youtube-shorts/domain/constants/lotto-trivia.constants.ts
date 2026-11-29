@@ -222,8 +222,16 @@ export function pickNextShortsTrivia(usedTriviaIds: string[]): QuizQuestion {
 
 /**
  * 가드레일 4: TTS 합성 직전 나레이션 문자열에 남아 있을 수 있는 빈칸 기호(ㅁㅁ, □□, ___, [빈칸])를
- * 자연스러운 한국어 의문사로 치환하여 TTS "미음 미음" / "네모 네모" 발음 사고를 원천 차단
+ * 자연스러운 한국어 의문사로 치환하여 TTS "미음 미음" / "네모 네모" 발음 사고를 원천 차단하고,
+ * LLM이 관성적으로 생성할 수 있는 "3초 안에 맞춰보세요!" 등 초 단위 카운트다운 멘트를
+ * 시간 중립적인 "정답은 잠시 후 공개됩니다!"로 치환(중복 축약 및 질문 본문 보존 포함)
  */
+const COUNTDOWN_CTA_REGEX =
+  /(?:^|(?<=[.!?]\s+)|(?<=,\s+))(?:(?:자|그럼|과연)[,\s]*)?(?:(?:여러분(?:에게|도)?|시간은|제한\s*시간(?:은)?)[,\s]*)?(?:지금(?:부터)?\s*)?(?:딱\s*)?(?:[1-9]\d*|삼|세)\s*초\s*(?:안에|동안|내에|만에|드리겠습니다|드릴게요)?[,\s]*(?:지금\s*)?(?:바로\s*)?(?:정답을\s*)?(?:맞춰|맞혀|생각해|골라)\s*보세요[!?.~]*/gu;
+
+const DUPLICATE_REVEAL_CTA_REGEX =
+  /(?:정답은\s*잠시\s*후(?:에)?\s*공개됩니다[!?.~]*\s*){2,}/gu;
+
 export function sanitizeTriviaNarrationForTts(narration: string): string {
   return String(narration || '')
     .replace(/\[빈칸\]/g, '무엇')
@@ -232,6 +240,8 @@ export function sanitizeTriviaNarrationForTts(narration: string): string {
       '몇 $1',
     )
     .replace(/ㅁ+|□+|_+/g, '무엇')
+    .replace(COUNTDOWN_CTA_REGEX, '정답은 잠시 후 공개됩니다!')
+    .replace(DUPLICATE_REVEAL_CTA_REGEX, '정답은 잠시 후 공개됩니다!')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
