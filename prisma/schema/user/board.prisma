@@ -20,6 +20,7 @@ model Post {
   lottoRank        Int?          @map("lotto_rank")
   lottoRound       Int?          @map("lotto_round")
   lottoIdentifier  String?       @unique @map("lotto_identifier") @db.VarChar(500)
+  viewCount        Int           @default(0) @map("view_count")
   createdAt        DateTime      @default(now()) @map("created_at")
   updatedAt        DateTime      @updatedAt @map("updated_at")
   isDeleted        Boolean       @default(false) @map("is_deleted")
@@ -35,6 +36,7 @@ model Post {
 
   @@index([userId])
   @@index([lottoRound, category, isAi])
+  @@index([category, viewCount, createdAt])
   @@map("post")
 }
 

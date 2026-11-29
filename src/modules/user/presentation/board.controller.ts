@@ -45,7 +45,7 @@ export class BoardController {
   @Get()
   async getPosts(
     @Query('category') category?: BoardCategory,
-    @Query('sort') sort: 'latest' | 'likes' = 'latest',
+    @Query('sort') sort: 'latest' | 'likes' | 'views' = 'latest',
     @Query('rank') rank?: string,
     @Query('round') round?: string,
     @Query('query') query?: string,
@@ -90,7 +90,11 @@ export class BoardController {
     }
 
     const orderBy: any =
-      sort === 'likes' ? { likes: { _count: 'desc' } } : { createdAt: 'desc' };
+      sort === 'likes'
+        ? { likes: { _count: 'desc' } }
+        : sort === 'views'
+          ? [{ viewCount: 'desc' }, { createdAt: 'desc' }]
+          : { createdAt: 'desc' };
 
     try {
       const [posts, total] = await Promise.all([
@@ -117,6 +121,41 @@ export class BoardController {
       this.logger.error('Failed to get posts:', err);
       throw err;
     }
+  }
+
+  private isBotOrPrefetchRequest(): boolean {
+    try {
+      const headers = (this.requestParser.getHeaders() || {}) as Record<
+        string,
+        string | string[] | undefined
+      >;
+      const purpose = String(
+        headers['purpose'] ||
+          headers['sec-purpose'] ||
+          headers['x-purpose'] ||
+          headers['x-moz'] ||
+          '',
+      ).toLowerCase();
+      if (
+        purpose.includes('prefetch') ||
+        purpose.includes('preview') ||
+        headers['next-router-prefetch']
+      ) {
+        return true;
+      }
+
+      const ua = String(headers['user-agent'] || '').toLowerCase();
+      if (
+        /(bot|crawler|spider|kakaotalk-scrap|slackbot|facebookexternalhit|twitterbot|discordbot|whatsapp|line-poker)/i.test(
+          ua,
+        )
+      ) {
+        return true;
+      }
+    } catch {
+      // Ignore header parsing error
+    }
+    return false;
   }
 
   @ApiOperation({ summary: 'Get single post details' })
@@ -156,6 +195,41 @@ export class BoardController {
       throw new NotFoundException('게시글을 찾을 수 없습니다.');
     }
 
+    let currentViewCount = post.viewCount ?? 0;
+    const isAuthor = Boolean(userId && post.userId === userId);
+
+    if (!isAuthor && !this.isBotOrPrefetchRequest()) {
+      try {
+        let viewerKey: string | null = userId ? `user:${userId}` : null;
+        if (!viewerKey) {
+          try {
+            const ip = this.requestParser.getIpOrThrow();
+            if (ip) viewerKey = `ip:${ip}`;
+          } catch {
+            viewerKey = null;
+          }
+        }
+
+        if (viewerKey) {
+          const redisKey = `board:post:view:${numId}:${viewerKey}`;
+          const isFirstView = await this.redisService.setNx(
+            redisKey,
+            '1',
+            86400,
+          );
+          if (isFirstView) {
+            await prisma.$executeRaw`UPDATE post SET view_count = view_count + 1 WHERE id = ${numId}`;
+            currentViewCount += 1;
+          }
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Failed to increment view count for post ${numId}:`,
+          err,
+        );
+      }
+    }
+
     const isLiked = post.likes && post.likes.length > 0;
     const comments = post.comments.map((c) => ({
       ...c,
@@ -167,6 +241,7 @@ export class BoardController {
       success: true,
       data: {
         ...post,
+        viewCount: currentViewCount,
         isLiked,
         likes: undefined,
         comments,
