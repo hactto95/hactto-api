@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Param,
   Body,
   Headers,
@@ -150,7 +151,7 @@ export class YoutubeShortsController {
 
   @ApiOperation({
     summary:
-      '[Admin] 숏츠 제목/설명/씬 자막 수정 (자막·나레이션 수정 시 즉시 프리뷰 반영)',
+      '[Admin] 숏츠 제목/설명/씬 자막·나레이션·프레임(초)·화면 중앙 카드 텍스트 수정',
   })
   @Admin()
   @Patch('manager/youtube-shorts/:id')
@@ -162,10 +163,16 @@ export class YoutubeShortsController {
       description?: string;
       tags?: string[];
       regenerateTts?: boolean;
+      trivia?: Record<string, any>;
+      recommendation?: Record<string, any>;
+      review?: Record<string, any>;
       scenes?: Array<{
         id: string;
         subtitle?: string;
         narration?: string;
+        durationInFrames?: number;
+        postSpeechHoldMs?: number;
+        visualData?: Record<string, any>;
       }>;
     },
   ) {
@@ -179,32 +186,101 @@ export class YoutubeShortsController {
       manifest.title = body.title.trim();
     }
 
+    // 가드레일 3: 루트 메타데이터(trivia / recommendation / review) 양방향 영속화
+    if (body.trivia && typeof body.trivia === 'object') {
+      manifest.trivia = { ...(manifest.trivia || {}), ...body.trivia };
+    }
+    if (body.recommendation && typeof body.recommendation === 'object') {
+      manifest.recommendation = {
+        ...(manifest.recommendation || {}),
+        ...body.recommendation,
+      };
+    }
+    if (body.review && typeof body.review === 'object') {
+      manifest.review = { ...(manifest.review || {}), ...body.review };
+    }
+
     if (Array.isArray(body.scenes) && Array.isArray(manifest.scenes)) {
       const editMap = new Map(body.scenes.map((s) => [s.id, s]));
-      let narrationChanged = false;
+      let cursorFrame = 0;
 
-      for (const scene of manifest.scenes) {
+      for (let i = 0; i < manifest.scenes.length; i++) {
+        const scene = manifest.scenes[i];
         const edit = editMap.get(scene.id);
-        if (!edit) continue;
-        if (typeof edit.subtitle === 'string') {
-          scene.subtitle = edit.subtitle;
+        let narrationChanged = false;
+
+        if (edit) {
+          if (typeof edit.subtitle === 'string') {
+            scene.subtitle = edit.subtitle;
+          }
+          if (
+            typeof edit.narration === 'string' &&
+            edit.narration !== scene.narration
+          ) {
+            scene.narration = edit.narration;
+            narrationChanged = true;
+          }
+          if (edit.visualData && typeof edit.visualData === 'object') {
+            scene.visualData = {
+              ...(scene.visualData || {}),
+              ...edit.visualData,
+            };
+          }
+          if (typeof edit.postSpeechHoldMs === 'number') {
+            scene.postSpeechHoldMs = edit.postSpeechHoldMs;
+          }
         }
-        if (
-          typeof edit.narration === 'string' &&
-          edit.narration !== scene.narration
-        ) {
-          scene.narration = edit.narration;
-          narrationChanged = true;
+
+        // 가드레일 1 & 2: 대사가 변경되어 TTS 재합성이 필요한 씬만 선택적으로 재합성하고,
+        // 화요일 인트로(tue-intro)는 항상 postSpeechHoldMs: 3000(+90f)을 보장
+        if (body.regenerateTts && (narrationChanged || !scene.audioBase64)) {
+          const isQuizQuestion =
+            scene.id === 'tue-intro' || scene.visualData?.phase === 'QUESTION';
+          const resynthesized =
+            await this.googleTtsService.synthesizeSingleScene(
+              {
+                ...scene,
+                postSpeechHoldMs:
+                  typeof scene.postSpeechHoldMs === 'number'
+                    ? scene.postSpeechHoldMs
+                    : isQuizQuestion
+                      ? 3000
+                      : 0,
+              },
+              undefined,
+              undefined,
+              cursorFrame,
+            );
+          manifest.scenes[i] = resynthesized;
+          cursorFrame += resynthesized.durationInFrames;
+        } else {
+          // 수동 Frame 조절값(durationInFrames) 보존 및 최소 프레임 하한선 Clamping
+          const isQuizQuestion =
+            scene.id === 'tue-intro' || scene.visualData?.phase === 'QUESTION';
+          const minAllowedFrames =
+            scene.type === 'OUTRO'
+              ? 90
+              : isQuizQuestion
+                ? 120 // 최소 1초 발화 + 3초(90f) 카운트다운
+                : 30;
+
+          const requestedFrames =
+            edit &&
+            typeof edit.durationInFrames === 'number' &&
+            !isNaN(edit.durationInFrames)
+              ? Math.round(edit.durationInFrames)
+              : scene.durationInFrames;
+
+          scene.durationInFrames = Math.max(requestedFrames, minAllowedFrames);
+          scene.durationMs = Math.round(
+            (scene.durationInFrames / SHORTS_FPS) * 1000,
+          );
+          scene.startFrame = cursorFrame;
+          cursorFrame += scene.durationInFrames;
         }
       }
 
-      if (body.regenerateTts && narrationChanged) {
-        const resynthesized = await this.googleTtsService.synthesizeScenes(
-          manifest.scenes,
-        );
-        manifest.scenes = resynthesized.scenes;
-        manifest.totalFrames = resynthesized.totalFrames;
-      }
+      manifest.totalFrames = cursorFrame;
     }
 
     let nextDescription = body.description?.trim() || job.description;
@@ -222,6 +298,9 @@ export class YoutubeShortsController {
         title: body.title?.trim() || job.title,
         description: nextDescription,
         tags: Array.isArray(body.tags) ? JSON.stringify(body.tags) : job.tags,
+        recommendedGames: manifest.recommendation?.recommendedGames
+          ? JSON.stringify(manifest.recommendation.recommendedGames)
+          : job.recommendedGames,
         manifestJson: JSON.stringify(manifest),
         totalFrames: manifest.totalFrames || job.totalFrames,
       },
@@ -232,6 +311,27 @@ export class YoutubeShortsController {
       data: {
         ...updated,
         manifest,
+      },
+    };
+  }
+
+  @ApiOperation({
+    summary: '[Admin] 특정 YouTube 숏츠 에피소드 삭제',
+  })
+  @Admin()
+  @Delete('manager/youtube-shorts/:id')
+  async deleteShortsJob(@Param('id') id: string) {
+    const job = await prisma.youtubeShortsJob.findUnique({ where: { id } });
+    if (!job) {
+      throw new NotFoundException('삭제할 숏츠 에피소드를 찾을 수 없습니다.');
+    }
+
+    await prisma.youtubeShortsJob.delete({ where: { id } });
+
+    return {
+      success: true,
+      data: {
+        deletedId: id,
       },
     };
   }
@@ -274,7 +374,10 @@ export class YoutubeShortsController {
 
     const job = await prisma.youtubeShortsJob.findUnique({ where: { id } });
     if (!job) {
-      throw new NotFoundException(`Shorts job not found: ${id}`);
+      return {
+        success: false,
+        message: `Shorts job already deleted: ${id}`,
+      };
     }
 
     const updated = await prisma.youtubeShortsJob.update({
@@ -356,7 +459,10 @@ export class YoutubeShortsController {
 
     const job = await prisma.youtubeShortsJob.findUnique({ where: { id } });
     if (!job) {
-      throw new NotFoundException(`Shorts job not found: ${id}`);
+      return {
+        success: false,
+        message: `Shorts job already deleted: ${id}`,
+      };
     }
 
     const updated = await prisma.youtubeShortsJob.update({

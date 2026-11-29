@@ -32,6 +32,7 @@ export interface ShortsGeneratedScene {
   narration: string;
   subtitle: string;
   minDurationMs?: number;
+  postSpeechHoldMs?: number;
   visualData?: Record<string, any>;
 }
 
@@ -332,7 +333,8 @@ ${ctx.analyzedGames
           type: 'INTRO',
           narration: `로또 상식 퀴즈! ${cleanQuestion} 3초 안에 맞춰보세요!`,
           subtitle: `Q. ${ctx.trivia.question}`,
-          minDurationMs: 4500,
+          minDurationMs: 3500,
+          postSpeechHoldMs: 3000,
           visualData: {
             phase: 'QUESTION',
             categoryLabel: ctx.trivia.categoryLabel,
