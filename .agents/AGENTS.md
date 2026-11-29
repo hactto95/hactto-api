@@ -12,7 +12,7 @@
 ## Versioning and Git Tagging Guidelines
 - **Semantic Versioning (`N.M.L`) Rules**:
   - `N` (Major) & `M` (Minor): Feature additions and modifications.
-  - `L` (Patch): Bug fixes and error resolutions.
+  - `L` (Patch): Bug fixes, error resolutions, and `hotfix` commits (even when pushed directly to `dev`, `L` MUST be incremented in `package.json` and `package-lock.json`).
 - **Git Tag Creation Policy**:
   - Whenever `N` or `M` is updated (any feature-related version bump), a git tag MUST be created on that commit (format: `vN.M.L`, e.g., `v2.0.0`, `v1.9.0`) and pushed to the remote repository (`git push origin vN.M.L`).
   - Patch updates (`L` only) do not require a git tag unless explicitly requested.

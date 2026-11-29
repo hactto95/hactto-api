@@ -151,13 +151,56 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(cycle2Pick.trivia.id).toBe('kr-001');
   });
 
-  it('sanitizes blank markers (ㅁㅁ, □□) from TTS narration strings', () => {
+  it('sanitizes blank markers (ㅁㅁ, □□) and replaces N-second countdown CTAs with "정답은 잠시 후 공개됩니다!" while preserving legitimate "3초" in quiz body', () => {
     expect(
       sanitizeTriviaNarrationForTts('제1회 추첨이 열린 연도는 ㅁㅁㅁㅁ년이다.'),
     ).toBe('제1회 추첨이 열린 연도는 몇 년이다.');
     expect(
       sanitizeTriviaNarrationForTts('추첨기 모델 이름은 [ㅁㅁㅁ]이다.'),
     ).toBe('추첨기 모델 이름은 [무엇]이다.');
+
+    // Case 1: Standard sentence ending with "3초 안에 맞춰보세요!"
+    expect(
+      sanitizeTriviaNarrationForTts(
+        '로또 1회차 1등 당첨자는 몇 명이었을까요? 3초 안에 맞춰보세요!',
+      ),
+    ).toBe(
+      '로또 1회차 1등 당첨자는 몇 명이었을까요? 정답은 잠시 후 공개됩니다!',
+    );
+
+    // Case 2: Discourse markers ("자, 딱 3초 안에 맞혀보세요!") without leaving orphaned adverbs
+    expect(
+      sanitizeTriviaNarrationForTts(
+        '로또 1회차 1등 당첨자는 몇 명이었을까요? 자, 딱 3초 안에 맞혀보세요!',
+      ),
+    ).toBe(
+      '로또 1회차 1등 당첨자는 몇 명이었을까요? 정답은 잠시 후 공개됩니다!',
+    );
+
+    // Case 3: Comma-connected compound sentence preserves the preceding question body
+    expect(
+      sanitizeTriviaNarrationForTts(
+        '벼락 맞을 확률과 로또 1등 당첨 확률 중 어느 쪽이 더 높을지, 딱 3초 안에 맞춰보세요!',
+      ),
+    ).toBe(
+      '벼락 맞을 확률과 로또 1등 당첨 확률 중 어느 쪽이 더 높을지, 정답은 잠시 후 공개됩니다!',
+    );
+
+    // Case 4: Deduplication when LLM outputs both "3초 안에 맞춰보세요!" and "정답은 잠시 후 공개됩니다!"
+    expect(
+      sanitizeTriviaNarrationForTts(
+        '과연 몇 명일까요? 3초 안에 맞춰보세요! 정답은 잠시 후 공개됩니다!',
+      ),
+    ).toBe('과연 몇 명일까요? 정답은 잠시 후 공개됩니다!');
+
+    // Case 5: Preserves legitimate "3초" inside a quiz question body
+    expect(
+      sanitizeTriviaNarrationForTts(
+        '번개가 친 뒤 3초 만에 천둥소리가 들렸다면 거리는 몇 미터일까요? 정답은 잠시 후 공개됩니다!',
+      ),
+    ).toBe(
+      '번개가 친 뒤 3초 만에 천둥소리가 들렸다면 거리는 몇 미터일까요? 정답은 잠시 후 공개됩니다!',
+    );
   });
 
   it('generates Tuesday Trivia Shorts job with an unseen trivia item, triviaCycle=1, and 5-second hactto.com outro', async () => {
@@ -197,6 +240,10 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(manifest.trivia.category).toBe('SCIENCE_MATH');
     expect(manifest.scenes[0].id).toBe('thu-intro');
     expect(manifest.scenes[0].narration).not.toContain('ㅁ');
+    expect(manifest.scenes[0].narration).not.toContain('3초 안에 맞춰보세요');
+    expect(manifest.scenes[0].narration).toContain(
+      '정답은 잠시 후 공개됩니다!',
+    );
   });
 
   it('generates Friday Recommendation Shorts job with 5 games (Games A-E) persisted in recommendedGames', async () => {

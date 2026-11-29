@@ -60,3 +60,10 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 /generated/prisma
 .env.example.local_db
+
+# AI / One-off byproduct files
+/migration.sql
+/rewrite_policies.py
+/replace.js
+/scripts/fix-prod-db.ts
+/docs/plans/
