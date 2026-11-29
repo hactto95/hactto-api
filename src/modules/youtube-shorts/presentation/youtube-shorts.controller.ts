@@ -26,6 +26,7 @@ import {
   SHORTS_FPS,
 } from '../infrastructure/services/google-tts.service';
 import { SHORTS_LEGAL_DISCLAIMER } from '../../../common/services/gemini.service';
+import { sanitizeTriviaNarrationForTts } from '../domain/constants/lotto-trivia.constants';
 
 @ApiTags('- YouTube Shorts Automation')
 @Controller()
@@ -57,6 +58,7 @@ export class YoutubeShortsController {
           description: true,
           tags: true,
           triviaId: true,
+          triviaCycle: true,
           totalFrames: true,
           githubRunId: true,
           youtubeVideoId: true,
@@ -125,12 +127,13 @@ export class YoutubeShortsController {
   ) {
     const validTypes: ShortsDayType[] = [
       ShortsDayType.TUE_TRIVIA,
+      ShortsDayType.THU_TRIVIA,
       ShortsDayType.FRI_RECOMMEND,
       ShortsDayType.SUN_REVIEW,
     ];
     if (!body.dayType || !validTypes.includes(body.dayType)) {
       throw new BadRequestException(
-        '유효한 요일 타입(TUE_TRIVIA, FRI_RECOMMEND, SUN_REVIEW)을 선택해 주세요.',
+        '유효한 요일 타입(TUE_TRIVIA, THU_TRIVIA, FRI_RECOMMEND, SUN_REVIEW)을 선택해 주세요.',
       );
     }
 
@@ -217,7 +220,7 @@ export class YoutubeShortsController {
             typeof edit.narration === 'string' &&
             edit.narration !== scene.narration
           ) {
-            scene.narration = edit.narration;
+            scene.narration = sanitizeTriviaNarrationForTts(edit.narration);
             narrationChanged = true;
           }
           if (edit.visualData && typeof edit.visualData === 'object') {
@@ -232,10 +235,12 @@ export class YoutubeShortsController {
         }
 
         // 가드레일 1 & 2: 대사가 변경되어 TTS 재합성이 필요한 씬만 선택적으로 재합성하고,
-        // 화요일 인트로(tue-intro)는 항상 postSpeechHoldMs: 3000(+90f)을 보장
+        // 화요일/목요일 인트로(tue-intro / thu-intro)는 항상 postSpeechHoldMs: 3000(+90f)을 보장
         if (body.regenerateTts && (narrationChanged || !scene.audioBase64)) {
           const isQuizQuestion =
-            scene.id === 'tue-intro' || scene.visualData?.phase === 'QUESTION';
+            scene.id === 'tue-intro' ||
+            scene.id === 'thu-intro' ||
+            scene.visualData?.phase === 'QUESTION';
           const resynthesized =
             await this.googleTtsService.synthesizeSingleScene(
               {
@@ -256,7 +261,9 @@ export class YoutubeShortsController {
         } else {
           // 수동 Frame 조절값(durationInFrames) 보존 및 최소 프레임 하한선 Clamping
           const isQuizQuestion =
-            scene.id === 'tue-intro' || scene.visualData?.phase === 'QUESTION';
+            scene.id === 'tue-intro' ||
+            scene.id === 'thu-intro' ||
+            scene.visualData?.phase === 'QUESTION';
           const minAllowedFrames =
             scene.type === 'OUTRO'
               ? 90

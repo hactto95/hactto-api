@@ -7,6 +7,13 @@ import {
   ShortsDayType,
   ShortsJobStatus,
 } from '../../../../generated/prisma/client';
+import {
+  LOTTO_TRIVIA_QUESTIONS,
+  THEME_QUESTION_POOLS,
+  normalizeLegacyTriviaId,
+  pickNextShortsTriviaByDay,
+  sanitizeTriviaNarrationForTts,
+} from '../../domain/constants/lotto-trivia.constants';
 
 jest.mock('../../../../libs/prisma', () => ({
   prisma: {
@@ -26,7 +33,7 @@ jest.mock('../../../../libs/prisma', () => ({
   },
 }));
 
-describe('GenerateShortsJobHandler', () => {
+describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
   let handler: GenerateShortsJobHandler;
   let geminiService: GeminiService;
   let googleTtsService: GoogleTtsService;
@@ -73,7 +80,87 @@ describe('GenerateShortsJobHandler', () => {
     );
   });
 
-  it('generates Tuesday Trivia Shorts job with an unseen trivia item and 5-second hactto.com outro', async () => {
+  it('verifies 820 synced trivia questions across 4 themes with zero parenthetical blank spoilers', () => {
+    expect(LOTTO_TRIVIA_QUESTIONS).toHaveLength(820);
+    expect(THEME_QUESTION_POOLS.KOREA_LOTTO).toHaveLength(205);
+    expect(THEME_QUESTION_POOLS.WORLD_HISTORY).toHaveLength(205);
+    expect(THEME_QUESTION_POOLS.SCIENCE_MATH).toHaveLength(205);
+    expect(THEME_QUESTION_POOLS.NUMBER_LORE).toHaveLength(205);
+
+    const uniqueIds = new Set(LOTTO_TRIVIA_QUESTIONS.map((q) => q.id));
+    expect(uniqueIds.size).toBe(820);
+
+    for (const q of LOTTO_TRIVIA_QUESTIONS) {
+      expect(q.options).toHaveLength(4);
+      expect(q.options).toContain(q.answer);
+      const hasAdjacentParenSpoiler =
+        /ㅁ+[^\s,.?!)]*\s*\([^)]+\)/.test(q.question) ||
+        /\([^)]*ㅁ+[^)]*\)/.test(q.question);
+      expect(hasAdjacentParenSpoiler).toBe(false);
+    }
+  });
+
+  it('normalizes legacy 2-digit trivia IDs and alternates themes on Tuesday and Thursday', () => {
+    expect(normalizeLegacyTriviaId('kr-01')).toBe('kr-001');
+    expect(normalizeLegacyTriviaId('hi-05')).toBe('wh-005');
+    expect(normalizeLegacyTriviaId('sc-02')).toBe('sm-002');
+    expect(normalizeLegacyTriviaId('ma-01')).toBe('sm-017');
+
+    // If last Tuesday job used legacy 'kr-01' (KOREA_LOTTO), next Tuesday job alternates to WORLD_HISTORY ('wh-001')
+    const tuePick = pickNextShortsTriviaByDay({
+      dayType: 'TUE_TRIVIA',
+      history: [{ triviaId: 'kr-01', triviaCycle: 1 }],
+      episode: 1151,
+    });
+    expect(tuePick.selectedCategory).toBe('WORLD_HISTORY');
+    expect(tuePick.trivia.id).toBe('wh-001');
+    expect(tuePick.triviaCycle).toBe(1);
+
+    // If last Thursday job used 'sm-001' (SCIENCE_MATH), next Thursday job alternates to NUMBER_LORE ('nl-001')
+    const thuPick = pickNextShortsTriviaByDay({
+      dayType: 'THU_TRIVIA',
+      history: [{ triviaId: 'sm-001', triviaCycle: 1 }],
+      episode: 1151,
+    });
+    expect(thuPick.selectedCategory).toBe('NUMBER_LORE');
+    expect(thuPick.trivia.id).toBe('nl-001');
+    expect(thuPick.triviaCycle).toBe(1);
+  });
+
+  it('automatically promotes triviaCycle from 1 to 2 when all 410 day-type questions are exhausted', () => {
+    const allTuesdayIds = [
+      ...THEME_QUESTION_POOLS.KOREA_LOTTO.map((q) => q.id),
+      ...THEME_QUESTION_POOLS.WORLD_HISTORY.map((q) => q.id),
+    ];
+    expect(allTuesdayIds).toHaveLength(410);
+
+    const exhaustedCycle1History = allTuesdayIds.map((id) => ({
+      triviaId: id,
+      triviaCycle: 1,
+    }));
+
+    const cycle2Pick = pickNextShortsTriviaByDay({
+      dayType: 'TUE_TRIVIA',
+      history: exhaustedCycle1History,
+      episode: 1561,
+    });
+
+    expect(cycle2Pick.triviaCycle).toBe(2);
+    // Last item in exhaustedCycle1History was wh-205 (WORLD_HISTORY), so Cycle 2 starts by alternating back to KOREA_LOTTO (kr-001)
+    expect(cycle2Pick.selectedCategory).toBe('KOREA_LOTTO');
+    expect(cycle2Pick.trivia.id).toBe('kr-001');
+  });
+
+  it('sanitizes blank markers (ㅁㅁ, □□) from TTS narration strings', () => {
+    expect(
+      sanitizeTriviaNarrationForTts('제1회 추첨이 열린 연도는 ㅁㅁㅁㅁ년이다.'),
+    ).toBe('제1회 추첨이 열린 연도는 몇 년이다.');
+    expect(
+      sanitizeTriviaNarrationForTts('추첨기 모델 이름은 [ㅁㅁㅁ]이다.'),
+    ).toBe('추첨기 모델 이름은 [무엇]이다.');
+  });
+
+  it('generates Tuesday Trivia Shorts job with an unseen trivia item, triviaCycle=1, and 5-second hactto.com outro', async () => {
     const res = await handler.execute(
       new GenerateShortsJobCommand(ShortsDayType.TUE_TRIVIA, 1151, true),
     );
@@ -82,13 +169,34 @@ describe('GenerateShortsJobHandler', () => {
     expect(res.skipped).toBe(false);
     expect(res.job.dayType).toBe(ShortsDayType.TUE_TRIVIA);
     expect(res.job.status).toBe(ShortsJobStatus.READY_FOR_REVIEW);
-    expect(res.job.triviaId).toBe('kr-01');
+    expect(res.job.triviaId).toBe('kr-001');
+    expect(res.job.triviaCycle).toBe(1);
 
     const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.trivia.triviaCycle).toBe(1);
     expect(manifest.scenes[manifest.scenes.length - 1].type).toBe('OUTRO');
     expect(
       manifest.scenes[manifest.scenes.length - 1].durationInFrames,
     ).toBeGreaterThanOrEqual(150);
+  });
+
+  it('generates Thursday Science/Math Trivia Shorts job with THU_TRIVIA dayType and science/math question', async () => {
+    const res = await handler.execute(
+      new GenerateShortsJobCommand(ShortsDayType.THU_TRIVIA, 1151, true),
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.skipped).toBe(false);
+    expect(res.job.dayType).toBe(ShortsDayType.THU_TRIVIA);
+    expect(res.job.status).toBe(ShortsJobStatus.READY_FOR_REVIEW);
+    expect(res.job.triviaId).toBe('sm-001');
+    expect(res.job.triviaCycle).toBe(1);
+
+    const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.dayType).toBe(ShortsDayType.THU_TRIVIA);
+    expect(manifest.trivia.category).toBe('SCIENCE_MATH');
+    expect(manifest.scenes[0].id).toBe('thu-intro');
+    expect(manifest.scenes[0].narration).not.toContain('ㅁ');
   });
 
   it('generates Friday Recommendation Shorts job with 5 games (Games A-E) persisted in recommendedGames', async () => {
