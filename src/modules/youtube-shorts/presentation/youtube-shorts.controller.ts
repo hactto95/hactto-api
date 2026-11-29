@@ -283,7 +283,11 @@ export class YoutubeShortsController {
       manifest.totalFrames = cursorFrame;
     }
 
-    let nextDescription = body.description?.trim() || job.description;
+    let nextDescription = (body.description?.trim() || job.description)
+      .replace(/->/g, '→')
+      .replace(/<-/g, '←')
+      .replace(/</g, '［')
+      .replace(/>/g, '］');
     if (
       !nextDescription.includes(
         '실제 동행복권 추첨 및 당첨 결과와는 전혀 관계가 없습니다',
@@ -292,10 +296,16 @@ export class YoutubeShortsController {
       nextDescription = `${nextDescription}\n\n${SHORTS_LEGAL_DISCLAIMER}`;
     }
 
+    const cleanTitle = (body.title?.trim() || job.title)
+      .replace(/->/g, '→')
+      .replace(/<-/g, '←')
+      .replace(/</g, '［')
+      .replace(/>/g, '］');
+
     const updated = await prisma.youtubeShortsJob.update({
       where: { id },
       data: {
-        title: body.title?.trim() || job.title,
+        title: cleanTitle,
         description: nextDescription,
         tags: Array.isArray(body.tags) ? JSON.stringify(body.tags) : job.tags,
         recommendedGames: manifest.recommendation?.recommendedGames

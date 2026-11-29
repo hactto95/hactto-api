@@ -627,7 +627,7 @@ ${ctx.analyzedGames
         '[금요일 추천 5조합 대조 결과]',
         ...ctx.gameComparisons.map(
           (g) =>
-            `- ${g.label} (${g.sourceName}): [${g.numbers.join(', ')}] -> ${g.matchCount}개 일치${g.bonusMatched ? '+보너스볼' : ''} (근접수 ${g.nearMissNumbers.length}개)`,
+            `- ${g.label} (${g.sourceName}): [${g.numbers.join(', ')}] → ${g.matchCount}개 일치${g.bonusMatched ? '+보너스볼' : ''} (근접수 ${g.nearMissNumbers.length}개)`,
         ),
         '',
         '상세 알고리즘 신뢰도 순위와 다음 회차 예측은 핵또에서 확인하세요: https://hactto.com',
