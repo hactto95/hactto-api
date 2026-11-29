@@ -22,10 +22,12 @@ describe('GoogleTtsService', () => {
   it('appends the 5-second (150 frames) hactto.com promo outro when missing and computes deterministic scene frame offsets', async () => {
     const result = await service.synthesizeScenes([
       {
-        id: 'scene-1',
+        id: 'tue-intro',
         type: 'INTRO',
-        narration: '로또 1회차 1등 당첨자는 과연 몇 명이었을까요?',
+        narration:
+          '로또 1회차 1등 당첨자는 과연 몇 명이었을까요? 3초 안에 맞춰보세요!',
         subtitle: '로또 1회차 1등 당첨자는 몇 명?',
+        visualData: { phase: 'QUESTION' },
       },
       {
         id: 'scene-2',
@@ -38,6 +40,11 @@ describe('GoogleTtsService', () => {
 
     expect(result.scenes).toHaveLength(3);
     expect(result.scenes[0].startFrame).toBe(0);
+    // tue-intro must include at least speechDurationFrames + 90 frames (3 seconds countdown hold)
+    expect(result.scenes[0].postSpeechHoldMs).toBe(3000);
+    expect(result.scenes[0].durationInFrames).toBeGreaterThanOrEqual(
+      result.scenes[0].speechDurationFrames + 90,
+    );
     expect(result.scenes[1].startFrame).toBe(result.scenes[0].durationInFrames);
 
     const outro = result.scenes[2];
@@ -52,7 +59,6 @@ describe('GoogleTtsService', () => {
   });
 
   it('estimates MP3 duration accurately from base64 audio payload', () => {
-    // 16,000 bytes (~4 seconds at 4,000 bytes/sec)
     const fakeMp3Base64 = Buffer.alloc(16000, 1).toString('base64');
     const ms = service.estimateMp3DurationMsFromBase64(
       fakeMp3Base64,
