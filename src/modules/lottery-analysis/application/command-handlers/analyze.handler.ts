@@ -182,6 +182,12 @@ export class AnalyzeHandler implements ICommandHandler<AnalyzeCommand> {
       await this.redisService.set(cacheKey, JSON.stringify(algorithms));
     } else algorithms = JSON.parse(cachedData);
 
+    // Exclude on-demand PREMIUM algorithms from 1,200-episode background backfill
+    algorithms = algorithms.filter(
+      (algo) =>
+        (algo as any).tier !== 'PREMIUM' && !algo.type.endsWith('_PREMIUM'),
+    );
+
     const winningNumbers: AnalysisWinningNumber[] =
       await this.winningNumberReader.findAll({
         orderByEpisode: 'asc',

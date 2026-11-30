@@ -85,6 +85,7 @@ export class AlgorithmController {
       dto.complexity,
       dto.name,
       dto.description,
+      dto.tier,
     );
     const result = await this.commandBus.execute(command);
     return plainToInstance(AlgorithmResponsesDto, result);

@@ -1,4 +1,5 @@
-import { IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsString } from 'class-validator';
+import { AlgorithmTier } from '../../../domain/constants/algorithm-metadata';
 
 export class UpdateAlgorithmRequestDto {
   @IsString()
@@ -12,4 +13,9 @@ export class UpdateAlgorithmRequestDto {
   @IsString()
   @IsOptional()
   description?: string;
+
+  @IsString()
+  @IsOptional()
+  @IsIn(['STANDARD', 'PREMIUM'])
+  tier?: AlgorithmTier;
 }

@@ -8,6 +8,7 @@ import {
 } from '../../domain/ports/algorithm.port';
 import { DomainAlgorithm } from '../../domain/aggregates/algorithm.entity';
 import { RedisService } from '../../../../helpers/redis/application/redis.service';
+import { getAlgorithmDisplayInfo } from '../../domain/constants/algorithm-display-names';
 
 @CommandHandler(FetchAlgorithmCommand)
 export class FetchAlgorithmHandler implements ICommandHandler<FetchAlgorithmCommand> {
@@ -21,18 +22,23 @@ export class FetchAlgorithmHandler implements ICommandHandler<FetchAlgorithmComm
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async execute(command: FetchAlgorithmCommand): Promise<void> {
     await this.redisService.del('algorithm:all');
-    const hacttoAlgorithms: { type: string; complexity: number }[] =
-      getAlgorithm();
+    await this.redisService.del('algorithm:all:averages-list');
+    const hacttoAlgorithms = getAlgorithm();
 
     for (const hacttoAlgorithm of hacttoAlgorithms) {
+      const displayInfo = getAlgorithmDisplayInfo(hacttoAlgorithm.type);
       const algorithmEntity = new DomainAlgorithm(
         hacttoAlgorithm.type,
         hacttoAlgorithm.complexity,
+        displayInfo.name,
+        displayInfo.description,
+        hacttoAlgorithm.tier,
       );
 
       const algorithm = this.publisher.mergeObjectContext(algorithmEntity);
 
       await this.algorithmRepository.upsert(algorithm);
+      await this.redisService.del(`algorithm:${hacttoAlgorithm.type}`);
 
       algorithm.upserted();
 
