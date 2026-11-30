@@ -1,6 +1,6 @@
 import { CommandHandler, EventPublisher, ICommandHandler } from '@nestjs/cqrs';
 import { GeneratePredictionCommand } from '../commands/generate-prediction.command';
-import { Inject } from '@nestjs/common';
+import { BadRequestException, Inject } from '@nestjs/common';
 import { HonService } from '../../../user/application/hon.service';
 import {
   PREDICTION_REPOSITORY_TOKEN,
@@ -23,6 +23,8 @@ import {
   ALGORITHM_REPOSITORY_TOKEN,
   IAlgorithmRepository,
 } from '../../domain/ports/algorithm.port';
+import { PremiumAccessPolicy } from '../services/premium-access.policy';
+import { RedisService } from '../../../../helpers/redis/application/redis.service';
 
 @CommandHandler(GeneratePredictionCommand)
 export class GeneratePredictionHandler implements ICommandHandler<GeneratePredictionCommand> {
@@ -37,66 +39,108 @@ export class GeneratePredictionHandler implements ICommandHandler<GeneratePredic
     private readonly algorithmTypeRepository: IAlgorithmRepository,
     private readonly publisher: EventPublisher,
     private readonly honService: HonService,
+    private readonly premiumAccessPolicy: PremiumAccessPolicy,
+    private readonly redisService: RedisService,
   ) {}
 
   async execute(command: GeneratePredictionCommand): Promise<DomainPrediction> {
-    const winningNumbers: AnalysisWinningNumber[] =
-      await this.winningNumberReader.findAll();
-    const latestWinningNumber: AnalysisWinningNumber | null =
-      await this.winningNumberReader.findLatestWithWinningNumber();
-    if (!latestWinningNumber) throw new Error('Not exists any winning number');
-    const latestEpisode: number = latestWinningNumber.episode;
-    const algorithmType = await this.algorithmTypeRepository.findByType(
-      command.type,
-    );
-
     if (!command.userId) {
-      throw new Error('User ID가 필요합니다.');
+      throw new BadRequestException('User ID가 필요합니다.');
     }
 
-    await this.honService.deductHon(
-      command.userId,
-      algorithmType.complexity,
-      `로또 예측 생성(${algorithmType.name || command.type})`,
-    );
-
-    const executed = await AlgorithmExecutor.execute(
-      algorithmType,
-      latestEpisode + 1,
-      winningNumbers.map((winningNumber) => winningNumber.numbers),
-      command.userId,
-      command.weights,
-      command.oddCount,
-    );
-
-    // Compute temperatures and analysis synchronously
-    const temperatures = await this.ballStatusReader.getBallTemperatures(
-      executed.getNumberArray(),
-      executed.episode,
-    );
-    executed.analysis = DomainAnalysis.create(
-      executed.getNumberArray(),
-      temperatures,
-    );
-    (executed.analysis as any).temperatures = temperatures;
-
-    const created = await this.predictionRepository.create(executed);
-    if (created.analysis) {
-      (created.analysis as any).temperatures = temperatures;
+    const lockKey = `prediction:lock:${command.userId}`;
+    const existingLock = await this.redisService.get(lockKey);
+    if (existingLock) {
+      throw new BadRequestException(
+        '이전 번호 생성 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
+      );
     }
-    const prediction = this.publisher.mergeObjectContext(created);
+    await this.redisService.set(lockKey, '1', 15);
 
-    prediction.apply(
-      new PredictionGeneratedEvent(
-        prediction.id as number,
-        prediction.algorithm.type,
-        prediction.episode,
-        prediction.userId,
-        prediction.getNumberArray(),
-      ),
-    );
-    prediction.commit();
+    try {
+      const winningNumbers: AnalysisWinningNumber[] =
+        await this.winningNumberReader.findAll();
+      const latestWinningNumber: AnalysisWinningNumber | null =
+        await this.winningNumberReader.findLatestWithWinningNumber();
+      if (!latestWinningNumber) {
+        throw new Error('Not exists any winning number');
+      }
+      const latestEpisode: number = latestWinningNumber.episode;
+      const algorithmType = await this.algorithmTypeRepository.findByType(
+        command.type,
+      );
 
-    return prediction;
+      // 1. Policy & balance pre-check BEFORE executing algorithm
+      const decision = await this.premiumAccessPolicy.evaluate(
+        command.userId,
+        algorithmType,
+      );
+      if (decision.chargeMode === 'HON' && decision.requiredHon > 0) {
+        await this.honService.ensureSufficientHon(
+          command.userId,
+          decision.requiredHon,
+        );
+      }
+
+      // 2. Pure execution (if this throws, 0 HON is deducted)
+      const executed = await AlgorithmExecutor.execute(
+        algorithmType,
+        latestEpisode + 1,
+        winningNumbers.map((winningNumber) => winningNumber.numbers),
+        command.userId,
+        command.weights,
+        command.oddCount,
+      );
+
+      const temperatures = await this.ballStatusReader.getBallTemperatures(
+        executed.getNumberArray(),
+        executed.episode,
+      );
+      executed.analysis = DomainAnalysis.create(
+        executed.getNumberArray(),
+        temperatures,
+      );
+      (executed.analysis as any).temperatures = temperatures;
+
+      // 3. Deduct HON only after pure calculation succeeds
+      let chargedHon = 0;
+      if (decision.chargeMode === 'HON' && decision.requiredHon > 0) {
+        chargedHon = await this.honService.deductHon(
+          command.userId,
+          decision.requiredHon,
+          `로또 예측 생성(${algorithmType.name || command.type})`,
+        );
+      }
+      executed.chargedHon = chargedHon;
+      executed.listPriceHon = algorithmType.complexity;
+
+      // 4. Persist prediction
+      const created = await this.predictionRepository.create(executed);
+      if (created.analysis) {
+        (created.analysis as any).temperatures = temperatures;
+      }
+      created.insight = executed.insight;
+      created.chargedHon = chargedHon;
+      created.listPriceHon = algorithmType.complexity;
+
+      await this.redisService.del(`user:${command.userId}:predictions:history`);
+
+      const prediction = this.publisher.mergeObjectContext(created);
+
+      prediction.apply(
+        new PredictionGeneratedEvent(
+          prediction.id as number,
+          prediction.algorithm.type,
+          prediction.episode,
+          prediction.userId,
+          prediction.getNumberArray(),
+        ),
+      );
+      prediction.commit();
+
+      return prediction;
+    } finally {
+      await this.redisService.del(lockKey);
+    }
   }
 }

@@ -25,6 +25,7 @@ import { RedisManager } from '../../../common/decorators/redis-manager.decorator
 import { FetchAlgorithmCommand } from '../application/commands/fetch-algorithm.command';
 import { UpdateAlgorithmRequestDto } from './dtos/requests/update-algorithm-request.dto';
 import { UpdateAlgorithmCommand } from '../application/commands/update-algorithm.command';
+import { PremiumAccessPolicy } from '../application/services/premium-access.policy';
 
 @ApiTags('- Algorithm')
 @Controller('algorithms')
@@ -32,6 +33,7 @@ export class AlgorithmController {
   constructor(
     private readonly commandBus: CommandBus,
     private readonly queryBus: QueryBus,
+    private readonly premiumAccessPolicy: PremiumAccessPolicy,
   ) {}
 
   @ApiOperation({
@@ -43,6 +45,17 @@ export class AlgorithmController {
     const query = new GetAlgorithmTypeQuery();
     const result = await this.queryBus.execute(query);
     return plainToInstance(AlgorithmResponsesDto, result);
+  }
+
+  @ApiOperation({
+    summary: 'Get PREMIUM algorithm access & free trial status for current user',
+  })
+  @UseGuards(JwtAuthGuard)
+  @ResponseMessage('success.read')
+  @Get('premium/access')
+  async getPremiumAccess(@Req() req: any) {
+    const userId = req.user?.sub || req.user?.id;
+    return this.premiumAccessPolicy.getStatus(userId);
   }
 
   @ApiOperation({
@@ -127,6 +140,7 @@ export class AlgorithmController {
     const generated = await this.commandBus.execute(command);
     return plainToInstance(GeneratePredictionResponseDto, {
       numbers: generated.getNumberArray(),
+      insight: generated.insight,
       analysis: generated.analysis
         ? {
             id: generated.analysis.id,

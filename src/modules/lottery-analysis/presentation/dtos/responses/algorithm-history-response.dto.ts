@@ -31,6 +31,12 @@ export class AlgorithmHistoryResponseDto {
   numbers: number[];
 
   @ApiProperty({
+    description: 'PREMIUM 알고리즘 수학적 연결성 인사이트',
+    required: false,
+  })
+  insight?: any;
+
+  @ApiProperty({
     description: '실제 추첨과의 비교 결과 (추첨 전일 경우 null)',
     type: MatchResultDto,
     required: false,
