@@ -259,7 +259,11 @@ export class UserController {
 
       let usedValue = 0;
       for (const pred of predictions) {
-        usedValue += (pred.algorithm?.complexity || 0) * 50;
+        const unitHon =
+          (pred as any).listPriceHon && (pred as any).listPriceHon > 0
+            ? (pred as any).listPriceHon
+            : pred.algorithm?.complexity || 0;
+        usedValue += unitHon * 50;
       }
       usedValue += personalPredictions.length * 250;
 
