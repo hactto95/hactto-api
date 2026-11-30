@@ -6,6 +6,7 @@ import {
 import { DomainPrediction } from '../../domain/aggregates/prediction.entity';
 import { DomainAnalysis } from '../../domain/aggregates/analysis.entity';
 import { InfraAlgorithmMapper } from './infra-algorithm.mapper';
+import { PremiumInsight } from '../../domain/strategies/premium/core/premium-types';
 
 export class InfraPredictionMapper {
   static toEntity(
@@ -31,7 +32,7 @@ export class InfraPredictionMapper {
       console.warn(`Failed to parse prediction numbers for id ${raw.id}:`, e);
     }
 
-    let domainAnalysis: DomainAnalysis = new DomainAnalysis(
+    const domainAnalysis: DomainAnalysis = new DomainAnalysis(
       raw.analysis.reliability,
       raw.analysis.sum,
       raw.analysis.cnt0s,
@@ -62,6 +63,13 @@ export class InfraPredictionMapper {
       raw.analysis.id,
     );
 
+    const insight = (raw.insight as unknown as PremiumInsight) ?? undefined;
+    const chargedHon = raw.chargedHon ?? 0;
+    const listPriceHon =
+      raw.listPriceHon && raw.listPriceHon > 0
+        ? raw.listPriceHon
+        : raw.algorithm.complexity ?? 0;
+
     return new DomainPrediction(
       InfraAlgorithmMapper.toEntity(raw.algorithm),
       raw.episode,
@@ -70,6 +78,9 @@ export class InfraPredictionMapper {
       domainAnalysis,
       raw.id,
       raw.userId ?? undefined,
+      insight,
+      chargedHon,
+      listPriceHon,
     );
   }
 
@@ -78,7 +89,7 @@ export class InfraPredictionMapper {
     const mappedObject = {
       '1st': rawNumbers[0],
       '2nd': rawNumbers[1],
-      '3rd': rawNumbers[2],
+      '3rd': rawNumbers[3 - 1],
       '4th': rawNumbers[3],
       '5th': rawNumbers[4],
       '6th': rawNumbers[5],
@@ -90,6 +101,9 @@ export class InfraPredictionMapper {
       weights: JSON.stringify(entity.weights.toValues()),
       numbers: JSON.stringify(mappedObject),
       userId: entity.userId ?? null,
+      insight: (entity.insight as any) ?? null,
+      chargedHon: entity.chargedHon ?? 0,
+      listPriceHon: entity.listPriceHon ?? entity.algorithm.complexity ?? 0,
       createdAt: new Date(),
     };
   }

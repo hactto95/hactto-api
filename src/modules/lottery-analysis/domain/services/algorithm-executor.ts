@@ -6,6 +6,9 @@ import { FrequencyType } from '../enums/frequency-type';
 import { hacttoExecute } from './executor/hactto-execute';
 import { WeightsCommand } from './executor/commands/weights-command';
 import { WeightsType } from '../enums/weights-type';
+import { PremiumCommand } from './executor/commands/premium-command';
+import { PremiumType } from '../enums/premium-type';
+import { PremiumInsight } from '../strategies/premium/core/premium-types';
 import { DomainPrediction } from '../aggregates/prediction.entity';
 import { DomainAlgorithm } from '../aggregates/algorithm.entity';
 import { DomainAnalysis } from '../aggregates/analysis.entity';
@@ -23,31 +26,48 @@ export class AlgorithmExecutor {
   ): Promise<DomainPrediction> {
     if (!weights) weights = [25, 20, 18, 15, 12, 10];
     if (!oddCount) oddCount = 3;
-    let command: ExecutableCommand;
+
+    let result: number[];
+    let insight: PremiumInsight | undefined;
     const parts = algorithm.type.split('_');
     const suffix = parts[parts.length - 1];
-    switch (suffix) {
-      case 'WEIGHTS':
-        command = new WeightsCommand(
-          algorithm.type as WeightsType,
-          data,
-          weights,
-        );
-        break;
-      case 'FREQUENCY':
-        command = new FrequencyCommand(algorithm.type as FrequencyType, data);
-        break;
-      case 'BALANCE':
-        command = new BalanceCommand(
-          algorithm.type as BalanceType,
-          data,
-          oddCount,
-        );
-        break;
-      default:
-        throw new Error(`Unsupported algorithm type: ${algorithm.type}`);
+
+    if (suffix === 'PREMIUM') {
+      const premiumCommand = new PremiumCommand(
+        algorithm.type as PremiumType,
+        data,
+      );
+      const premiumResult = await premiumCommand.executeWithInsight();
+      result = premiumResult.numbers;
+      insight = premiumResult.insight;
+    } else {
+      let command: ExecutableCommand;
+      switch (suffix) {
+        case 'WEIGHTS':
+          command = new WeightsCommand(
+            algorithm.type as WeightsType,
+            data,
+            weights,
+          );
+          break;
+        case 'FREQUENCY':
+          command = new FrequencyCommand(
+            algorithm.type as FrequencyType,
+            data,
+          );
+          break;
+        case 'BALANCE':
+          command = new BalanceCommand(
+            algorithm.type as BalanceType,
+            data,
+            oddCount,
+          );
+          break;
+        default:
+          throw new Error(`Unsupported algorithm type: ${algorithm.type}`);
+      }
+      result = await hacttoExecute(command);
     }
-    const result: number[] = await hacttoExecute(command);
 
     let temperatures;
     if (ballStatusReader) {
@@ -65,6 +85,7 @@ export class AlgorithmExecutor {
       DomainAnalysis.create(result, temperatures),
       undefined,
       userId,
+      insight,
     );
   }
 }
