@@ -6,6 +6,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { RedisService } from '../../helpers/redis/application/redis.service';
+import { RequestParser } from '../utils/request-parser';
 
 @Injectable()
 export class RedisManagerGuard implements CanActivate {
@@ -19,8 +20,11 @@ export class RedisManagerGuard implements CanActivate {
 
     if (!masterKey) throw new BadRequestException('Master key is required');
 
-    const isManagerOfRedis: boolean =
-      await this.redisService.validateMasterKey(masterKey);
+    const meta = RequestParser.extractMetaFromRequest(request);
+    const isManagerOfRedis: boolean = await this.redisService.validateMasterKey(
+      masterKey,
+      meta,
+    );
 
     if (!isManagerOfRedis)
       throw new ForbiddenException('Access denied to managing redis.');

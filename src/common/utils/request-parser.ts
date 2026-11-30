@@ -94,4 +94,26 @@ export class RequestParser {
       (this.request.body?.mk as string)
     );
   }
+
+  getAdminMeta(): { ip: string; userId?: string; userAgent?: string } {
+    let ip = 'unknown';
+    try {
+      ip = this.getIpOrThrow();
+    } catch {
+      // Fallback to unknown if IP cannot be resolved
+    }
+    const userId = this.getUserId();
+    const rawUa = this.request?.headers?.['user-agent'];
+    const userAgent = Array.isArray(rawUa) ? rawUa[0] : rawUa;
+    return { ip, userId, userAgent };
+  }
+
+  static extractMetaFromRequest(req: Request): {
+    ip: string;
+    userId?: string;
+    userAgent?: string;
+  } {
+    const parser = new RequestParser(req);
+    return parser.getAdminMeta();
+  }
 }
