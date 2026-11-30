@@ -120,4 +120,19 @@ describe('IpAccessGuard', () => {
     const refreshCtx = createMockContext('/hactto/v1/auth/refresh', 'POST');
     expect(await guard.canActivate(refreshCtx)).toBe(true);
   });
+
+  it('should pass ip, userId, and userAgent metadata when validating masterKey', async () => {
+    requestParser.getMasterKey.mockReturnValue('123456');
+    redisService.validateMasterKey.mockResolvedValue(true);
+
+    const context = createMockContext('/hactto/v1/check-ip', 'GET');
+    const result = await guard.canActivate(context);
+
+    expect(result).toBe(true);
+    expect(redisService.validateMasterKey).toHaveBeenCalledWith('123456', {
+      ip: '115.94.162.83',
+      userId: '3bmsyejy',
+      userAgent: undefined,
+    });
+  });
 });

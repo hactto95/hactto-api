@@ -56,8 +56,22 @@ export class IpAccessGuard implements CanActivate {
 
     const masterKey = this.requestParser.getMasterKey();
     if (masterKey) {
-      const isValidMasterKey =
-        await this.redisService.validateMasterKey(masterKey);
+      let ip = 'unknown';
+      try {
+        ip = this.requestParser.getIpOrThrow();
+      } catch {
+        // Fallback if IP cannot be resolved
+      }
+      const userId = this.requestParser.getUserId();
+      const rawUa = this.requestParser.getHeaders?.('user-agent');
+      const userAgent = Array.isArray(rawUa)
+        ? rawUa[0]
+        : (rawUa as string | undefined);
+
+      const isValidMasterKey = await this.redisService.validateMasterKey(
+        masterKey,
+        { ip, userId, userAgent },
+      );
       if (isValidMasterKey) {
         return true;
       }

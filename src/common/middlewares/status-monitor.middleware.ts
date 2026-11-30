@@ -1,6 +1,7 @@
 import { Injectable, NestMiddleware, ForbiddenException } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { RedisService } from '../../helpers/redis/application/redis.service';
+import { RequestParser } from '../utils/request-parser';
 
 @Injectable()
 export class StatusMonitorMiddleware implements NestMiddleware {
@@ -15,8 +16,11 @@ export class StatusMonitorMiddleware implements NestMiddleware {
       );
     }
 
-    const isManagerOfRedis: boolean =
-      await this.redisService.validateMasterKey(masterKey);
+    const meta = RequestParser.extractMetaFromRequest(req);
+    const isManagerOfRedis: boolean = await this.redisService.validateMasterKey(
+      masterKey,
+      meta,
+    );
 
     if (!isManagerOfRedis) {
       throw new ForbiddenException('Access denied to managing redis.');

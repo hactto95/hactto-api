@@ -58,9 +58,13 @@ export class RedisController {
       : null;
 
     if (queryMk) {
+      const rawUa = this.requestParser.getHeaders?.('user-agent');
+      const userAgent = Array.isArray(rawUa)
+        ? rawUa[0]
+        : (rawUa as string | undefined);
       const isValidMasterKey = await this.redisService.validateMasterKey(
         queryMk,
-        { ip, userId: userId || undefined },
+        { ip, userId: userId || undefined, userAgent },
       );
       return {
         allowed: isValidMasterKey,
