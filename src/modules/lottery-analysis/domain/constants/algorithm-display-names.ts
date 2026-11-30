@@ -79,6 +79,43 @@ export const ALGORITHM_DISPLAY_MAP: Record<string, AlgorithmDisplayInfo> = {
     description:
       '직전 회차 홀짝 쏠림 현상을 역보정하고 최근 총합 추세를 결합한 하이브리드 알고리즘',
   },
+
+  // Premium (고도화 수학·연결성 알고리즘)
+  MUTUAL_INFORMATION_PREMIUM: {
+    name: '핵또 상호정보(Chow-Liu) 연결 트리 알고리즘',
+    description:
+      '번호 쌍 간 상호정보량(MI)으로 최대 정보 신장 트리(Chow-Liu Tree)를 구축해 정보 결합도가 가장 높은 6수 서브트리를 추출하는 정보이론 알고리즘',
+  },
+  BAYESIAN_PREMIUM: {
+    name: '핵또 베이지안 디리클레 연쇄 추론 알고리즘',
+    description:
+      '시간 감쇠 디리클레-다항 사후분포와 조건부 결합확률 P(j|S)를 톰슨 샘플링으로 연쇄 갱신해 조건부 시너지가 높은 6수를 추론하는 베이지안 알고리즘',
+  },
+  GRAPH_NETWORK_PREMIUM: {
+    name: '핵또 네트워크 중심성(PageRank) 클리크 알고리즘',
+    description:
+      '동반출현 가중 네트워크에서 Personalized PageRank 중심성과 최대가중 6-클리크(완전 부분그래프) 국소 탐색을 결합한 그래프 이론 알고리즘',
+  },
+  SPECTRAL_PREMIUM: {
+    name: '핵또 스펙트럴 고유값 분해(PCA) 군집 알고리즘',
+    description:
+      '45×45 파이(φ) 상관행렬을 야코비 고유분해해 상위 고유벡터 공간에서 6개 직교 군집을 분할하고 주성분 기여도가 높은 대표 번호를 추출하는 선형대수 알고리즘',
+  },
+  EVOLUTIONARY_PREMIUM: {
+    name: '핵또 다목적 진화·담금질(GA-SA) 최적화 알고리즘',
+    description:
+      '내부 연결강도와 구조적 균형(총합·AC·홀짝·구간 분산)을 동시에 최적화하는 유전 알고리즘(200개체)과 시뮬레이티드 어닐링 하이브리드 알고리즘',
+  },
+  MCMC_PREMIUM: {
+    name: '핵또 MCMC 해밀토니안 에너지 샘플링 알고리즘',
+    description:
+      '2수 상호정보·3수 시너지·분포 제약을 결합한 해밀토니안 에너지 볼츠만 분포에서 메트로폴리스-헤이스팅스 마르코프 체인으로 저에너지 조합을 샘플링하는 통계물리 알고리즘',
+  },
+  ENSEMBLE_PREMIUM: {
+    name: '핵또 마스터 앙상블(Borda-MCMC) 통합 알고리즘',
+    description:
+      '6대 프리미엄 수학 모델의 출력 분포를 보르다 합의(Borda Consensus) 사전분포로 융합한 뒤 2차 MCMC 에너지 정제로 최종 조합을 도출하는 최상위 플래그십 알고리즘',
+  },
 };
 
 export function getAlgorithmDisplayInfo(type: string): AlgorithmDisplayInfo {
