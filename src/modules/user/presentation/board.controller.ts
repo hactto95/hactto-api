@@ -294,7 +294,19 @@ export class BoardController {
     const masterKey = this.requestParser.getMasterKey();
     let isAdmin = false;
     if (masterKey) {
-      isAdmin = await this.redisService.validateMasterKey(masterKey);
+      let ip = 'unknown';
+      try {
+        ip = this.requestParser.getIpOrThrow();
+      } catch {}
+      const rawUa = this.requestParser.getHeaders?.('user-agent');
+      const userAgent = Array.isArray(rawUa)
+        ? rawUa[0]
+        : (rawUa as string | undefined);
+      isAdmin = await this.redisService.validateMasterKey(masterKey, {
+        ip,
+        userId,
+        userAgent,
+      });
     }
 
     const comment = await prisma.postComment.create({
@@ -417,7 +429,19 @@ export class BoardController {
     const masterKey = this.requestParser.getMasterKey();
     let isAdmin = false;
     if (masterKey) {
-      isAdmin = await this.redisService.validateMasterKey(masterKey);
+      let ip = 'unknown';
+      try {
+        ip = this.requestParser.getIpOrThrow();
+      } catch {}
+      const rawUa = this.requestParser.getHeaders?.('user-agent');
+      const userAgent = Array.isArray(rawUa)
+        ? rawUa[0]
+        : (rawUa as string | undefined);
+      isAdmin = await this.redisService.validateMasterKey(masterKey, {
+        ip,
+        userId,
+        userAgent,
+      });
     }
 
     const post = await prisma.post.create({
@@ -471,7 +495,19 @@ export class BoardController {
 
     let isAdmin = false;
     if (masterKey) {
-      isAdmin = await this.redisService.validateMasterKey(masterKey);
+      let ip = 'unknown';
+      try {
+        ip = this.requestParser.getIpOrThrow();
+      } catch {}
+      const rawUa = this.requestParser.getHeaders?.('user-agent');
+      const userAgent = Array.isArray(rawUa)
+        ? rawUa[0]
+        : (rawUa as string | undefined);
+      isAdmin = await this.redisService.validateMasterKey(masterKey, {
+        ip,
+        userId,
+        userAgent,
+      });
     }
 
     if (post.userId !== userId && !isAdmin) {

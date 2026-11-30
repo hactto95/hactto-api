@@ -113,5 +113,27 @@ describe('RedisController', () => {
 
       expect(parser.getUserId()).toBeUndefined();
     });
+
+    it('getAdminMeta returns ip, userId, and userAgent safely', () => {
+      const secret = process.env.JWT_ACCESS_SECRET || 'fallback-access-secret';
+      const token = signJwt(
+        { sub: 'admin-user-1', exp: Math.floor(Date.now() / 1000) + 3600 },
+        secret,
+      );
+      const parser = new RequestParser({
+        headers: {
+          'x-forwarded-for': '203.0.113.10, 10.0.0.1',
+          authorization: `Bearer ${token}`,
+          'user-agent': 'HacttoManager/1.0 CFNetwork',
+        },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as any);
+
+      expect(parser.getAdminMeta()).toEqual({
+        ip: '203.0.113.10',
+        userId: 'admin-user-1',
+        userAgent: 'HacttoManager/1.0 CFNetwork',
+      });
+    });
   });
 });

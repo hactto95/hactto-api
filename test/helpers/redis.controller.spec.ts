@@ -136,7 +136,11 @@ describe('RedisController', () => {
       redisService.validateMasterKey.mockResolvedValue(true);
       const result = await controller.checkIp('test-key');
       expect(result.allowed).toBe(true);
-      expect(redisService.validateMasterKey).toHaveBeenCalledWith('test-key');
+      expect(redisService.validateMasterKey).toHaveBeenCalledWith('test-key', {
+        ip: '127.0.0.1',
+        userId: undefined,
+        userAgent: undefined,
+      });
     });
 
     it('should return allowed false for queryMk when it is invalid', async () => {
@@ -145,7 +149,11 @@ describe('RedisController', () => {
       redisService.validateMasterKey.mockResolvedValue(false);
       const result = await controller.checkIp('test-key');
       expect(result.allowed).toBe(false);
-      expect(redisService.validateMasterKey).toHaveBeenCalledWith('test-key');
+      expect(redisService.validateMasterKey).toHaveBeenCalledWith('test-key', {
+        ip: '127.0.0.1',
+        userId: undefined,
+        userAgent: undefined,
+      });
     });
 
     it('should return allowed true if queryMk is not provided', async () => {

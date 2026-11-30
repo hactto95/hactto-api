@@ -2,6 +2,7 @@ import { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import * as crypto from 'crypto';
 import { SlackNotifierService } from '../../../common/services/slack-notifier.service';
+import { prisma } from '../../../libs/prisma';
 
 // Base32 Decoder for TOTP Secret Key
 function decodeBase32(base32: string): Buffer {
@@ -60,9 +61,38 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     this.redisClient.disconnect();
   }
 
+  static async resolveAdminActorLabel(meta?: {
+    userId?: string;
+    userAgent?: string;
+  }): Promise<string> {
+    if (meta?.userId) {
+      try {
+        const user = await prisma.user.findUnique({
+          where: { id: meta.userId },
+          select: { nickname: true },
+        });
+        if (user?.nickname) {
+          return `${user.nickname} (${meta.userId})`;
+        }
+      } catch {
+        // Fallback to raw userId if DB lookup fails
+      }
+      return meta.userId;
+    }
+
+    const ua = meta?.userAgent || '';
+    if (/HacttoManager|CFNetwork|Darwin/i.test(ua)) {
+      return '비로그인 (Manager App)';
+    }
+    if (/Mozilla|Chrome|Safari|Edge|Firefox/i.test(ua)) {
+      return '비로그인 (Web Browser)';
+    }
+    return '비로그인';
+  }
+
   async validateMasterKey(
     masterKey: string,
-    meta?: { ip?: string; userId?: string },
+    meta?: { ip?: string; userId?: string; userAgent?: string },
   ): Promise<boolean> {
     if (!masterKey) return false;
 
@@ -88,11 +118,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
           await this.redisClient.set(sessionKey, 'true', 'EX', 3600);
 
           // 5. Notify Slack on new Admin OTP login session
-          new SlackNotifierService()
-            .notifyAdminLogin({
-              ip: meta?.ip || 'unknown',
-              userId: meta?.userId,
-            })
+          RedisService.resolveAdminActorLabel(meta)
+            .then((actorLabel) =>
+              new SlackNotifierService().notifyAdminLogin({
+                ip: meta?.ip || 'unknown',
+                userId: actorLabel,
+              }),
+            )
             .catch(() => {});
 
           return true;

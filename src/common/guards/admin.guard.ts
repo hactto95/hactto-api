@@ -24,10 +24,18 @@ export class AdminGuard implements CanActivate {
         ip = this.requestParser.getIpOrThrow();
       } catch {}
       const userId = this.requestParser.getUserId();
+      const rawUa = this.requestParser.getHeaders?.('user-agent');
+      const userAgent = Array.isArray(rawUa)
+        ? rawUa[0]
+        : (rawUa as string | undefined);
 
       // Check master key
       const isValidMasterKey: boolean =
-        await this.redisService.validateMasterKey(masterKey, { ip, userId });
+        await this.redisService.validateMasterKey(masterKey, {
+          ip,
+          userId,
+          userAgent,
+        });
       if (!isValidMasterKey) throw new ForbiddenException('Invalid Master Key');
       return true;
     }
