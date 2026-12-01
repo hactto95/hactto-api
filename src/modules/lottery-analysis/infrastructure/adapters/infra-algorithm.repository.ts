@@ -26,12 +26,14 @@ export class InfraAlgorithmRepository implements IAlgorithmRepository {
       where: { type: algorithm.type },
       update: {
         complexity: data.complexity,
+        tier: data.tier,
         name: data.name,
         description: data.description,
       },
       create: {
         type: data.type,
         complexity: data.complexity,
+        tier: data.tier,
         name: data.name,
         description: data.description,
       },
@@ -44,6 +46,7 @@ export class InfraAlgorithmRepository implements IAlgorithmRepository {
       where: { type: algorithm.type },
       data: {
         complexity: data.complexity,
+        tier: data.tier,
         name: data.name,
         description: data.description,
       },

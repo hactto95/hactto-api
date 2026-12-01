@@ -162,22 +162,41 @@ export class HonService {
   /**
    * 5. 방문자 혼 차감 (구독자인 경우 면제)
    */
+  async isEffectiveSubscriber(userId: string): Promise<boolean> {
+    const subscription = await this.honRepository.getSubscription(userId);
+    return Boolean(
+      subscription &&
+      (subscription.status === 'ACTIVE' ||
+        (subscription.status === 'CANCELLED' &&
+          subscription.endsAt &&
+          new Date(subscription.endsAt) > new Date())),
+    );
+  }
+
+  async ensureSufficientHon(userId: string, amount: number): Promise<void> {
+    if (amount <= 0) return;
+    if (await this.isEffectiveSubscriber(userId)) return;
+    const hon = await this.honRepository.getHon(userId);
+    const totalBalance = (hon?.freeBalance || 0) + (hon?.paidBalance || 0);
+    if (totalBalance < amount) {
+      throw new BadRequestException({
+        message: `HON이 부족합니다. 충전 후 이용해 주세요. (필요: ${amount} HON, 보유: ${totalBalance} HON)`,
+        code: 'INSUFFICIENT_HON',
+      });
+    }
+  }
+
   async deductHon(
     userId: string,
     amount: number,
     description?: string,
     deductPaidFirst: boolean = false,
-  ): Promise<void> {
+  ): Promise<number> {
+    if (amount <= 0) return 0;
+
     if (!deductPaidFirst) {
-      const subscription = await this.honRepository.getSubscription(userId);
-      if (
-        subscription &&
-        (subscription.status === 'ACTIVE' ||
-          (subscription.status === 'CANCELLED' &&
-            subscription.endsAt &&
-            new Date(subscription.endsAt) > new Date()))
-      ) {
-        return; // 유효한 구독자는 무제한
+      if (await this.isEffectiveSubscriber(userId)) {
+        return 0; // 유효한 구독자는 무제한
       }
     }
 
@@ -187,9 +206,10 @@ export class HonService {
     const totalBalance = free + paid;
 
     if (totalBalance < amount) {
-      throw new BadRequestException(
-        `HON이 부족합니다. 충전 후 이용해 주세요. (필요: ${amount} HON, 보유: ${totalBalance} HON)`,
-      );
+      throw new BadRequestException({
+        message: `HON이 부족합니다. 충전 후 이용해 주세요. (필요: ${amount} HON, 보유: ${totalBalance} HON)`,
+        code: 'INSUFFICIENT_HON',
+      });
     }
 
     let remainingDeduct = amount;
@@ -243,6 +263,8 @@ export class HonService {
       balance: newTotalBalance,
       description: description || '혼 차감',
     });
+
+    return amount;
   }
 
   /**

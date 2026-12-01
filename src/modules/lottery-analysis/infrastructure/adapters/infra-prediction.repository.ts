@@ -18,6 +18,9 @@ export class InfraPredictionRepository implements IPredictionRepository {
       weights: raw.weights,
       numbers: raw.numbers,
       userId: raw.userId,
+      insight: raw.insight ?? undefined,
+      chargedHon: raw.chargedHon ?? 0,
+      listPriceHon: raw.listPriceHon ?? 0,
     };
 
     if (prediction.analysis && prediction.analysis.sum !== 0) {
@@ -348,6 +351,22 @@ export class InfraPredictionRepository implements IPredictionRepository {
 
   async count(): Promise<number> {
     return prisma.prediction.count();
+  }
+
+  async countUserPremiumPredictions(
+    userId: string,
+    since?: Date,
+  ): Promise<number> {
+    return prisma.prediction.count({
+      where: {
+        userId,
+        ...(since ? { createdAt: { gte: since } } : {}),
+        OR: [
+          { algorithm: { tier: 'PREMIUM' } },
+          { algorithmType: { endsWith: '_PREMIUM' } },
+        ],
+      },
+    });
   }
 
   async findRecentEpisodeByReliabilityIsNotZero(): Promise<{

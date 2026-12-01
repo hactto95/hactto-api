@@ -9,6 +9,9 @@ model Prediction {
   weights       String // 가중치 SET
   numbers       String // 당첨번호 SET
   userId        String? @map("user_id")
+  insight       Json?   @map("insight")
+  chargedHon    Int     @default(0) @map("charged_hon")
+  listPriceHon  Int     @default(0) @map("list_price_hon")
 
   winningNumber WinningNumber @relation(fields: [episode], references: [episode])
   algorithm     Algorithm     @relation(fields: [algorithmType], references: [type])
@@ -17,5 +20,6 @@ model Prediction {
 
   predictionAnalysis PredictionAnalysis?
 
+  @@index([userId, algorithmType, createdAt])
   @@map("prediction")
 }

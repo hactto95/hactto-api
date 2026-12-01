@@ -6,4 +6,7 @@ export class GeneratePredictionResponseDto {
 
   @ApiProperty({ required: false })
   analysis?: any;
+
+  @ApiProperty({ required: false })
+  insight?: any;
 }

@@ -3,6 +3,7 @@ model Algorithm {
 
   name        String? // 한글 이름
   complexity  Int     @default(0)
+  tier        String  @default("STANDARD") // "STANDARD" | "PREMIUM"
   description String? // 설명
 
   predictions Prediction[]

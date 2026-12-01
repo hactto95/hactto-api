@@ -24,6 +24,7 @@ import { InfraWinningNumberAnalysisRepository } from './infrastructure/adapters/
 
 import { UserModule } from '../user/user.module';
 import { AuthModule } from '../auth/auth.module';
+import { PremiumAccessPolicy } from './application/services/premium-access.policy';
 
 @Module({
   imports: [CqrsModule, WinningNumberModule, UserModule, AuthModule],
@@ -34,6 +35,7 @@ import { AuthModule } from '../auth/auth.module';
     LotteryDrawController,
   ],
   providers: [
+    PremiumAccessPolicy,
     {
       provide: PREDICTION_REPOSITORY_TOKEN,
       useClass: InfraPredictionRepository,
