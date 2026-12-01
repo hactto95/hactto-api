@@ -59,7 +59,12 @@ export class GeneratePredictionHandler implements ICommandHandler<GeneratePredic
 
     try {
       const winningNumbers: AnalysisWinningNumber[] =
-        await this.winningNumberReader.findAll();
+        await this.winningNumberReader.findAll({ orderByEpisode: 'asc' });
+      const drawnWinningNumbers = winningNumbers.filter(
+        (wn) =>
+          wn.isDrawn !== false &&
+          wn.numbers.slice(0, 6).every((n) => n >= 1 && n <= 45),
+      );
       const latestWinningNumber: AnalysisWinningNumber | null =
         await this.winningNumberReader.findLatestWithWinningNumber();
       if (!latestWinningNumber) {
@@ -86,7 +91,7 @@ export class GeneratePredictionHandler implements ICommandHandler<GeneratePredic
       const executed = await AlgorithmExecutor.execute(
         algorithmType,
         latestEpisode + 1,
-        winningNumbers.map((winningNumber) => winningNumber.numbers),
+        drawnWinningNumbers.map((winningNumber) => winningNumber.numbers),
         command.userId,
         command.weights,
         command.oddCount,

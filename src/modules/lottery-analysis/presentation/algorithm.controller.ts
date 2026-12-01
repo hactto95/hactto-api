@@ -48,7 +48,8 @@ export class AlgorithmController {
   }
 
   @ApiOperation({
-    summary: 'Get PREMIUM algorithm access & free trial status for current user',
+    summary:
+      'Get PREMIUM algorithm access & free trial status for current user',
   })
   @UseGuards(JwtAuthGuard)
   @ResponseMessage('success.read')

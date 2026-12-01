@@ -25,9 +25,7 @@ describe('7 PREMIUM Algorithms Suite', () => {
 
       expect(result.numbers).toHaveLength(6);
       expect(new Set(result.numbers).size).toBe(6);
-      expect(result.numbers).toEqual(
-        [...result.numbers].sort((a, b) => a - b),
-      );
+      expect(result.numbers).toEqual([...result.numbers].sort((a, b) => a - b));
       for (const n of result.numbers) {
         expect(n).toBeGreaterThanOrEqual(1);
         expect(n).toBeLessThanOrEqual(45);
@@ -36,9 +34,9 @@ describe('7 PREMIUM Algorithms Suite', () => {
       expect(result.insight.connectivityScore).toBeGreaterThanOrEqual(10);
       expect(result.insight.connectivityScore).toBeLessThanOrEqual(99);
       expect(result.insight.topPairs).toHaveLength(3);
-      expect(
-        Object.keys(result.insight.metrics).length,
-      ).toBeGreaterThanOrEqual(2);
+      expect(Object.keys(result.insight.metrics).length).toBeGreaterThanOrEqual(
+        2,
+      );
 
       const budgetMs = type === PremiumType.ENSEMBLE_PREMIUM ? 1500 : 400;
       expect(elapsed).toBeLessThan(budgetMs);

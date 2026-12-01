@@ -103,4 +103,37 @@ describe('GeneratePredictionHandler', () => {
       'user:user-1:predictions:history',
     );
   });
+
+  it('filters out undrawn [0,0,0,0,0,0] episodes so 0 never appears in RECENT_PAIR_FREQUENCY', async () => {
+    mockWinningReader.findAll.mockResolvedValue([
+      { episode: 1, isDrawn: true, numbers: [3, 11, 19, 27, 34, 42, 7] },
+      { episode: 2, isDrawn: false, numbers: [0, 0, 0, 0, 0, 0, 0] },
+    ]);
+    mockAlgoRepo.findByType.mockResolvedValue(
+      new DomainAlgorithm(
+        'RECENT_PAIR_FREQUENCY',
+        2,
+        '최근 2수 페어',
+        'desc',
+        'STANDARD',
+      ),
+    );
+    mockPolicy.evaluate.mockResolvedValue({
+      allowed: true,
+      chargeMode: 'SUBSCRIBER_EXEMPT',
+      requiredHon: 0,
+    });
+    mockPredictionRepo.create.mockImplementation(async (p) => {
+      p.id = 100;
+      return p;
+    });
+
+    const pred = await handler.execute(
+      new GeneratePredictionCommand('RECENT_PAIR_FREQUENCY', 'user-1'),
+    );
+
+    const nums = pred.getNumberArray();
+    expect(nums).toHaveLength(6);
+    expect(nums.every((n) => n >= 1 && n <= 45)).toBe(true);
+  });
 });

@@ -68,7 +68,7 @@ export class InfraPredictionMapper {
     const listPriceHon =
       raw.listPriceHon && raw.listPriceHon > 0
         ? raw.listPriceHon
-        : raw.algorithm.complexity ?? 0;
+        : (raw.algorithm.complexity ?? 0);
 
     return new DomainPrediction(
       InfraAlgorithmMapper.toEntity(raw.algorithm),

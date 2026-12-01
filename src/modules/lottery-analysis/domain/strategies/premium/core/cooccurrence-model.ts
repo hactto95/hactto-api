@@ -104,8 +104,7 @@ export class CooccurrenceModel {
         const p00 = Math.max(1e-6, 1 - p11 - p10 - p01);
 
         const phiDenom = Math.sqrt(pi * (1 - pi) * pj * (1 - pj));
-        const phi =
-          phiDenom > 1e-9 ? (p11 * p00 - p10 * p01) / phiDenom : 0;
+        const phi = phiDenom > 1e-9 ? (p11 * p00 - p10 * p01) / phiDenom : 0;
 
         const mi =
           p11 * Math.log2(p11 / (pi * pj)) +

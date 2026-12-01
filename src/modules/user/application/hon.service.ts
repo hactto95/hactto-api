@@ -166,10 +166,10 @@ export class HonService {
     const subscription = await this.honRepository.getSubscription(userId);
     return Boolean(
       subscription &&
-        (subscription.status === 'ACTIVE' ||
-          (subscription.status === 'CANCELLED' &&
-            subscription.endsAt &&
-            new Date(subscription.endsAt) > new Date())),
+      (subscription.status === 'ACTIVE' ||
+        (subscription.status === 'CANCELLED' &&
+          subscription.endsAt &&
+          new Date(subscription.endsAt) > new Date())),
     );
   }
 

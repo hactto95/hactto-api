@@ -51,10 +51,7 @@ export class AlgorithmExecutor {
           );
           break;
         case 'FREQUENCY':
-          command = new FrequencyCommand(
-            algorithm.type as FrequencyType,
-            data,
-          );
+          command = new FrequencyCommand(algorithm.type as FrequencyType, data);
           break;
         case 'BALANCE':
           command = new BalanceCommand(

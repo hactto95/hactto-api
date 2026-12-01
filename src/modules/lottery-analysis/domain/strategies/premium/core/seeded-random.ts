@@ -22,8 +22,7 @@ export class SeededRandom {
 
   nextInt(minInclusive: number, maxInclusive: number): number {
     return (
-      minInclusive +
-      Math.floor(this.next() * (maxInclusive - minInclusive + 1))
+      minInclusive + Math.floor(this.next() * (maxInclusive - minInclusive + 1))
     );
   }
 
