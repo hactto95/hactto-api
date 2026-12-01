@@ -21,7 +21,21 @@ export interface QuizQuestion {
   explanation: string;
 }
 
-export type TriviaShortsDayType = 'TUE_TRIVIA' | 'THU_TRIVIA';
+export type TriviaShortsDayType =
+  'MON_TRIVIA' | 'TUE_TRIVIA' | 'WED_TRIVIA' | 'THU_TRIVIA';
+
+export const TRIVIA_SHORTS_DAY_TYPES: readonly TriviaShortsDayType[] = [
+  'MON_TRIVIA',
+  'TUE_TRIVIA',
+  'WED_TRIVIA',
+  'THU_TRIVIA',
+];
+
+export function isTriviaShortsDayType(
+  dayType: string,
+): dayType is TriviaShortsDayType {
+  return (TRIVIA_SHORTS_DAY_TYPES as readonly string[]).includes(dayType);
+}
 
 export interface TriviaJobHistoryRecord {
   triviaId: string | null;
@@ -52,14 +66,16 @@ export const THEME_QUESTION_POOLS: Record<QuizCategory, QuizQuestion[]> = {
 };
 
 /**
- * 가드레일 1: 화요일(한국로또 / 세계·역사로또)과 목요일(추첨 과학·확률 / 숫자의 신비)의 완전 배타적 테마 파티션
+ * 가드레일 1: 월(국내 로또), 화(수학·숫자), 수(해외·세계 로또), 목(과학·확률) 1:1 완전 배타적 테마 파티션 (각 205문항, 총 820문항)
  */
 export const DAY_TYPE_THEME_PARTITIONS: Record<
   TriviaShortsDayType,
-  readonly [QuizCategory, QuizCategory]
+  readonly QuizCategory[]
 > = {
-  TUE_TRIVIA: ['KOREA_LOTTO', 'WORLD_HISTORY'],
-  THU_TRIVIA: ['SCIENCE_MATH', 'NUMBER_LORE'],
+  MON_TRIVIA: ['KOREA_LOTTO'],
+  TUE_TRIVIA: ['NUMBER_LORE'],
+  WED_TRIVIA: ['WORLD_HISTORY'],
+  THU_TRIVIA: ['SCIENCE_MATH'],
 };
 
 const QUESTION_BY_ID_MAP = new Map<string, QuizQuestion>(
@@ -105,22 +121,22 @@ export function normalizeLegacyTriviaId(rawId?: string | null): string | null {
 }
 
 /**
- * 가드레일 1 & 다회차 순회(triviaCycle) 교차 출제 알고리즘:
- * 1) 화요일(KOREA_LOTTO ↔ WORLD_HISTORY), 목요일(SCIENCE_MATH ↔ NUMBER_LORE) 2개 테마를 매주 번갈아 선택
- * 2) 현재 순회(maxCycle)에서 해당 요일의 410문항이 모두 출제되면 자동으로 triviaCycle = maxCycle + 1 (2번째·N번째 순회)로 승급하여 다시 처음부터 순회
+ * 가드레일 1 & 다회차 순회(triviaCycle) 출제 알고리즘:
+ * 1) 요일별 테마 파티션(1개 또는 다중 카테고리)의 문항 풀을 구성하여 배타적 출제
+ * 2) 현재 순회(maxCycle)에서 해당 요일의 문항이 모두 출제되면 자동으로 triviaCycle = maxCycle + 1 (2번째·N번째 순회)로 승급하여 다시 처음부터 순회
  */
 export function pickNextShortsTriviaByDay(params: {
   dayType: TriviaShortsDayType;
   history: TriviaJobHistoryRecord[];
   episode?: number;
 }): PickedShortsTriviaResult {
-  const [themeA, themeB] =
+  const categories =
     DAY_TYPE_THEME_PARTITIONS[params.dayType] ||
     DAY_TYPE_THEME_PARTITIONS.TUE_TRIVIA;
 
-  const poolA = THEME_QUESTION_POOLS[themeA];
-  const poolB = THEME_QUESTION_POOLS[themeB];
-  const combinedDayPool = [...poolA, ...poolB];
+  const combinedDayPool = categories.flatMap(
+    (cat) => THEME_QUESTION_POOLS[cat],
+  );
   const dayPoolIdSet = new Set(combinedDayPool.map((q) => q.id));
 
   const validHistory = (params.history || [])
@@ -147,62 +163,57 @@ export function pickNextShortsTriviaByDay(params: {
     (q) => !usedInMaxCycle.has(q.id),
   );
 
-  // 해당 요일의 410문항이 현재 순회에서 모두 소진되었으면 다음 순회(maxCycle + 1)로 자동 승급
+  // 해당 요일의 문항 풀이 현재 순회에서 모두 소진되었으면 다음 순회(maxCycle + 1)로 자동 승급
   const targetCycle = remainingInMaxCycle.length > 0 ? maxCycle : maxCycle + 1;
   const activeUsedSet =
     remainingInMaxCycle.length > 0 ? usedInMaxCycle : new Set<string>();
 
-  // 직전 출제 문항의 테마를 확인하여 이번 주에는 반대 테마를 우선 선택 (Alternating Theme Rotation)
+  if (categories.length === 1) {
+    const selectedCategory = categories[0];
+    const pool = THEME_QUESTION_POOLS[selectedCategory];
+    const picked = pool.find((q) => !activeUsedSet.has(q.id)) || pool[0];
+    return {
+      trivia: picked,
+      triviaCycle: targetCycle,
+      selectedCategory,
+    };
+  }
+
+  // 다중 카테고리 파티션인 경우 직전 출제 테마 다음 카테고리부터 순환 탐색
   const lastRecord =
     validHistory.length > 0 ? validHistory[validHistory.length - 1] : null;
   const lastQuestion = lastRecord
     ? QUESTION_BY_ID_MAP.get(lastRecord.normalizedId)
     : undefined;
+  const lastIdx = lastQuestion ? categories.indexOf(lastQuestion.category) : -1;
 
-  let preferredCategory: QuizCategory;
-  if (lastQuestion?.category === themeA) {
-    preferredCategory = themeB;
-  } else if (lastQuestion?.category === themeB) {
-    preferredCategory = themeA;
-  } else {
-    // 첫 출제 시에는 회차 홀짝(또는 기본 첫 테마)으로 시작
-    preferredCategory =
-      typeof params.episode === 'number' && params.episode % 2 === 0
-        ? themeB
-        : themeA;
-  }
+  const startIdx =
+    lastIdx >= 0
+      ? (lastIdx + 1) % categories.length
+      : typeof params.episode === 'number'
+        ? Math.abs(params.episode) % categories.length
+        : 0;
 
-  const fallbackCategory: QuizCategory =
-    preferredCategory === themeA ? themeB : themeA;
-
-  const preferredPool = THEME_QUESTION_POOLS[preferredCategory];
-  const fallbackPool = THEME_QUESTION_POOLS[fallbackCategory];
-
-  const pickedFromPreferred = preferredPool.find(
-    (q) => !activeUsedSet.has(q.id),
-  );
-  if (pickedFromPreferred) {
-    return {
-      trivia: pickedFromPreferred,
-      triviaCycle: targetCycle,
-      selectedCategory: preferredCategory,
-    };
-  }
-
-  const pickedFromFallback = fallbackPool.find((q) => !activeUsedSet.has(q.id));
-  if (pickedFromFallback) {
-    return {
-      trivia: pickedFromFallback,
-      triviaCycle: targetCycle,
-      selectedCategory: fallbackCategory,
-    };
+  for (let offset = 0; offset < categories.length; offset++) {
+    const category = categories[(startIdx + offset) % categories.length];
+    const picked = THEME_QUESTION_POOLS[category].find(
+      (q) => !activeUsedSet.has(q.id),
+    );
+    if (picked) {
+      return {
+        trivia: picked,
+        triviaCycle: targetCycle,
+        selectedCategory: category,
+      };
+    }
   }
 
   // 안전 폴백
+  const fallbackCategory = categories[startIdx] || categories[0];
   return {
-    trivia: preferredPool[0],
+    trivia: THEME_QUESTION_POOLS[fallbackCategory][0],
     triviaCycle: targetCycle,
-    selectedCategory: preferredCategory,
+    selectedCategory: fallbackCategory,
   };
 }
 

@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE `youtube_shorts_job`
+    MODIFY `day_type` ENUM('MON_TRIVIA', 'TUE_TRIVIA', 'WED_TRIVIA', 'THU_TRIVIA', 'FRI_RECOMMEND', 'SUN_REVIEW') NOT NULL;

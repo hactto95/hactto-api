@@ -2,11 +2,56 @@ import {
   GoogleTtsService,
   HACTTO_OUTRO_FRAMES,
   HACTTO_OUTRO_NARRATION,
+  HACTTO_OUTRO_SUBTITLE,
+  SCENE_GAP_BUFFER_MS,
+  normalizeTtsPronunciation,
 } from './google-tts.service';
+
+/**
+ * Helper to synthesize a valid MPEG-2 Layer III (24kHz, 32kbps, 576 samples/frame = 24ms/frame)
+ * MP3 buffer with an optional ID3v2 header.
+ */
+function buildSyntheticMpeg2Mp3Buffer(
+  frameCount: number,
+  includeId3v2Header = true,
+): Buffer {
+  // MPEG-2 (10), Layer III (01), no CRC (1) => 0xFF 0xF3
+  // Bitrate index 4 (32kbps), sample rate index 1 (24kHz), padding 0, private 0 => 0x44
+  // Channel mode mono => 0xC0
+  // Frame size = floor((576 / 8) * 32000 / 24000) + 0 = 96 bytes
+  const frameSize = 96;
+  const framesBuf = Buffer.alloc(frameCount * frameSize, 0);
+  for (let i = 0; i < frameCount; i++) {
+    const offset = i * frameSize;
+    framesBuf[offset] = 0xff;
+    framesBuf[offset + 1] = 0xf3;
+    framesBuf[offset + 2] = 0x44;
+    framesBuf[offset + 3] = 0xc0;
+  }
+
+  if (!includeId3v2Header) {
+    return framesBuf;
+  }
+
+  // 10-byte ID3v2.3 header with 16 bytes of dummy tag payload (synchsafe size = 16)
+  const id3PayloadSize = 16;
+  const id3Header = Buffer.alloc(10 + id3PayloadSize, 0);
+  id3Header.write('ID3', 0, 'ascii');
+  id3Header[3] = 3; // version 2.3
+  id3Header[4] = 0;
+  id3Header[5] = 0; // flags
+  id3Header[6] = 0;
+  id3Header[7] = 0;
+  id3Header[8] = 0;
+  id3Header[9] = id3PayloadSize;
+
+  return Buffer.concat([id3Header, framesBuf]);
+}
 
 describe('GoogleTtsService', () => {
   let service: GoogleTtsService;
   const originalEnv = process.env;
+  const originalFetch = global.fetch;
 
   beforeEach(() => {
     process.env = { ...originalEnv };
@@ -15,11 +60,53 @@ describe('GoogleTtsService', () => {
     service = new GoogleTtsService();
   });
 
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
   afterAll(() => {
     process.env = originalEnv;
   });
 
-  it('appends the 5-second (150 frames) hactto.com promo outro when missing and computes deterministic scene frame offsets', async () => {
+  describe('normalizeTtsPronunciation', () => {
+    it('normalizes hactto.com with Korean particles (을/은/이) and case/www variants to 핵또', () => {
+      expect(
+        normalizeTtsPronunciation('지금 검색창에 hactto.com 을 입력하세요!'),
+      ).toBe('지금 검색창에 핵또를 입력하세요!');
+      expect(normalizeTtsPronunciation('hactto.com은 스마트합니다')).toBe(
+        '핵또는 스마트합니다',
+      );
+      expect(normalizeTtsPronunciation('www.HACTTO.com이 최고')).toBe(
+        '핵또가 최고',
+      );
+      expect(normalizeTtsPronunciation('Hactto에서 확인')).toBe(
+        '핵또에서 확인',
+      );
+      expect(
+        normalizeTtsPronunciation('https://www.hactto.com 을 방문하세요.'),
+      ).toBe('핵또를 방문하세요.');
+    });
+  });
+
+  describe('parseMp3DurationMs', () => {
+    it('parses exact duration from synthetic MPEG-2 Layer III (24kHz, 32kbps) buffer with ID3v2 header', () => {
+      // 100 frames * 24ms/frame = 2400ms
+      const mp3Buffer = buildSyntheticMpeg2Mp3Buffer(100, true);
+      const durationMs = service.parseMp3DurationMs(mp3Buffer);
+      expect(durationMs).toBeGreaterThanOrEqual(2370);
+      expect(durationMs).toBeLessThanOrEqual(2430);
+      expect(durationMs).toBe(2400);
+    });
+
+    it('returns 0 when buffer contains no valid MP3 frames', () => {
+      expect(service.parseMp3DurationMs(Buffer.alloc(0))).toBe(0);
+      expect(service.parseMp3DurationMs(Buffer.from('not-an-mp3-buffer'))).toBe(
+        0,
+      );
+    });
+  });
+
+  it('appends the 3.5-second minimum (105 frames) hactto.com promo outro when missing and computes deterministic scene frame offsets', async () => {
     const result = await service.synthesizeScenes([
       {
         id: 'tue-intro',
@@ -50,12 +137,97 @@ describe('GoogleTtsService', () => {
     const outro = result.scenes[2];
     expect(outro.type).toBe('OUTRO');
     expect(outro.narration).toBe(HACTTO_OUTRO_NARRATION);
+    expect(outro.narration).toContain('핵또를');
+    expect(outro.narration).not.toContain('hactto.com');
+    expect(outro.subtitle).toBe(HACTTO_OUTRO_SUBTITLE);
+    expect(outro.subtitle).toContain('hactto.com');
+    expect(HACTTO_OUTRO_FRAMES).toBe(105);
     expect(outro.durationInFrames).toBeGreaterThanOrEqual(HACTTO_OUTRO_FRAMES);
     expect(result.totalFrames).toBe(
       result.scenes[0].durationInFrames +
         result.scenes[1].durationInFrames +
         outro.durationInFrames,
     );
+  });
+
+  describe('synthesizeSingleScene with parsed MP3 audio', () => {
+    const mp3Base64_2400ms = buildSyntheticMpeg2Mp3Buffer(100, true).toString(
+      'base64',
+    );
+
+    it('applies exact 0.5s (500ms) breathing buffer on normal BODY scenes without excess padding', async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ audioContent: mp3Base64_2400ms }),
+      } as unknown as Response);
+
+      const scene = await service.synthesizeSingleScene(
+        {
+          id: 'body-1',
+          type: 'BODY',
+          narration: '짧은 본문 나레이션입니다.',
+          subtitle: '짧은 본문 자막',
+        },
+        'ko-KR-Neural2-C',
+        'test-api-key',
+      );
+
+      expect(SCENE_GAP_BUFFER_MS).toBe(500);
+      expect(scene.speechDurationMs).toBe(2400);
+      expect(scene.postSpeechHoldMs).toBe(0);
+      // 2400ms speech + 500ms gap = 2900ms => 87 frames @ 30fps
+      expect(scene.durationInFrames).toBe(87);
+      expect(scene.durationMs).toBe(2900);
+    });
+
+    it('preserves 3000ms countdown hold + 500ms buffer on QUESTION scenes (tue-intro / trivia-intro)', async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ audioContent: mp3Base64_2400ms }),
+      } as unknown as Response);
+
+      const scene = await service.synthesizeSingleScene(
+        {
+          id: 'trivia-intro',
+          type: 'INTRO',
+          narration: '로또 퀴즈입니다!',
+          subtitle: '로또 퀴즈!',
+        },
+        'ko-KR-Neural2-C',
+        'test-api-key',
+      );
+
+      expect(scene.speechDurationMs).toBe(2400);
+      expect(scene.postSpeechHoldMs).toBe(3000);
+      // 2400ms speech + 500ms gap + 3000ms hold = 5900ms => 177 frames @ 30fps
+      expect(scene.durationInFrames).toBe(177);
+      expect(scene.durationMs).toBe(5900);
+    });
+
+    it('sends normalized pronunciation to Google Cloud TTS and enforces 3.5s (105 frames) minimum on OUTRO', async () => {
+      const fetchMock = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ audioContent: mp3Base64_2400ms }),
+      } as unknown as Response);
+      global.fetch = fetchMock;
+
+      const scene = await service.synthesizeSingleScene(
+        {
+          id: 'scene-outro',
+          type: 'OUTRO',
+          narration: '지금 hactto.com 을 검색하세요!',
+          subtitle: HACTTO_OUTRO_SUBTITLE,
+        },
+        'ko-KR-Neural2-C',
+        'test-api-key',
+      );
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const requestBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+      expect(requestBody.input.text).toBe('지금 핵또를 검색하세요!');
+      expect(scene.durationInFrames).toBe(105);
+      expect(scene.durationMs).toBe(3500);
+    });
   });
 
   it('estimates MP3 duration accurately from base64 audio payload', () => {

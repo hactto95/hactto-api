@@ -26,11 +26,39 @@ export interface SynthesizedShortsAudioResult {
 }
 
 export const HACTTO_OUTRO_NARRATION =
-  '데이터로 분석하는 스마트한 로또, 지금 검색창에 hactto.com 을 입력하세요!';
+  '데이터로 분석하는 스마트한 로또, 지금 검색창에 핵또를 입력하세요!';
 export const HACTTO_OUTRO_SUBTITLE =
   '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!';
-export const HACTTO_OUTRO_FRAMES = 150; // 5 seconds @ 30fps
+export const HACTTO_OUTRO_FRAMES = 105; // 3.5 seconds @ 30fps minimum
+export const SCENE_GAP_BUFFER_MS = 500;
 export const SHORTS_FPS = 30;
+
+const MPEG1_LAYER3_BITRATES = [
+  0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
+];
+const MPEG2_LAYER3_BITRATES = [
+  0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0,
+];
+const MPEG1_SAMPLE_RATES = [44100, 48000, 32000];
+const MPEG2_SAMPLE_RATES = [22050, 24000, 16000];
+const MPEG25_SAMPLE_RATES = [11025, 12000, 8000];
+
+export function normalizeTtsPronunciation(text: string): string {
+  return String(text || '')
+    .replace(
+      /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*을(?=\s|[.,!?~]|$)/gi,
+      '핵또를',
+    )
+    .replace(
+      /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*은(?=\s|[.,!?~]|$)/gi,
+      '핵또는',
+    )
+    .replace(
+      /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*이(?=\s|[.,!?~]|$)/gi,
+      '핵또가',
+    )
+    .replace(/(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?/gi, '핵또');
+}
 
 @Injectable()
 export class GoogleTtsService {
@@ -57,7 +85,7 @@ export class GoogleTtsService {
         type: 'OUTRO',
         narration: HACTTO_OUTRO_NARRATION,
         subtitle: HACTTO_OUTRO_SUBTITLE,
-        minDurationMs: 5000,
+        minDurationMs: 3500,
       });
     }
 
@@ -104,10 +132,16 @@ export class GoogleTtsService {
         );
         if (synthesized.audioContent) {
           audioBase64 = synthesized.audioContent;
-          const mp3Duration = this.estimateMp3DurationMsFromBase64(
-            audioBase64,
-            scene.narration,
+          const parsedMp3Duration = this.parseMp3DurationMs(
+            Buffer.from(audioBase64, 'base64'),
           );
+          const mp3Duration =
+            parsedMp3Duration > 0
+              ? parsedMp3Duration
+              : this.estimateMp3DurationMsFromBase64(
+                  audioBase64,
+                  scene.narration,
+                );
           if (mp3Duration > 0) {
             estimatedSpeechMs = mp3Duration;
           }
@@ -120,7 +154,9 @@ export class GoogleTtsService {
     }
 
     const isQuizQuestionScene =
-      scene.id === 'tue-intro' || scene.visualData?.phase === 'QUESTION';
+      scene.id === 'tue-intro' ||
+      scene.id === 'trivia-intro' ||
+      scene.visualData?.phase === 'QUESTION';
     const postSpeechHoldMs =
       typeof scene.postSpeechHoldMs === 'number'
         ? scene.postSpeechHoldMs
@@ -130,14 +166,14 @@ export class GoogleTtsService {
 
     const minMs =
       scene.type === 'OUTRO'
-        ? Math.max(scene.minDurationMs || 5000, 5000)
-        : Math.max(scene.minDurationMs || 2500, 2500);
+        ? Math.max(scene.minDurationMs || 3500, 3500)
+        : Math.max(scene.minDurationMs || 1500, 1500);
 
     const speechDurationFrames = Math.ceil(
       (estimatedSpeechMs / 1000) * SHORTS_FPS,
     );
     const holdFrames = Math.round((postSpeechHoldMs / 1000) * SHORTS_FPS);
-    const breathingBufferMs = postSpeechHoldMs > 0 ? 150 : 350;
+    const breathingBufferMs = SCENE_GAP_BUFFER_MS;
 
     const finalDurationMs = Math.max(
       estimatedSpeechMs + breathingBufferMs + postSpeechHoldMs,
@@ -173,11 +209,12 @@ export class GoogleTtsService {
     apiKey: string,
   ): Promise<{ audioContent?: string }> {
     const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${apiKey}`;
+    const normalizedText = normalizeTtsPronunciation(text);
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        input: { text },
+        input: { text: normalizedText },
         voice: {
           languageCode: 'ko-KR',
           name: voiceName,
@@ -197,6 +234,102 @@ export class GoogleTtsService {
     }
 
     return (await response.json()) as { audioContent?: string };
+  }
+
+  /**
+   * MPEG-1 / MPEG-2 / MPEG-2.5 Layer III 프레임 헤더를 순회하여 MP3 실제 재생 시간(ms)을 정밀 산출
+   */
+  parseMp3DurationMs(buffer: Buffer): number {
+    if (!buffer || buffer.length < 4) {
+      return 0;
+    }
+
+    let offset = 0;
+    // Skip ID3v2 header if present
+    if (
+      buffer.length >= 10 &&
+      buffer[0] === 0x49 &&
+      buffer[1] === 0x44 &&
+      buffer[2] === 0x33
+    ) {
+      const flags = buffer[5];
+      const tagSize =
+        ((buffer[6] & 0x7f) << 21) |
+        ((buffer[7] & 0x7f) << 14) |
+        ((buffer[8] & 0x7f) << 7) |
+        (buffer[9] & 0x7f);
+      const footerSize = (flags & 0x10) !== 0 ? 10 : 0;
+      offset = 10 + tagSize + footerSize;
+    }
+
+    let totalDurationMs = 0;
+    let validFrames = 0;
+
+    while (offset + 4 <= buffer.length) {
+      // Frame sync: 11 set bits (0xFF followed by 0xE0 mask)
+      if (buffer[offset] !== 0xff || (buffer[offset + 1] & 0xe0) !== 0xe0) {
+        offset += 1;
+        continue;
+      }
+
+      const versionBits = (buffer[offset + 1] >> 3) & 0x03;
+      const layerBits = (buffer[offset + 1] >> 1) & 0x03;
+      const bitrateIdx = (buffer[offset + 2] >> 4) & 0x0f;
+      const sampleRateIdx = (buffer[offset + 2] >> 2) & 0x03;
+      const padding = (buffer[offset + 2] >> 1) & 0x01;
+
+      // Require MPEG-1 (3), MPEG-2 (2), or MPEG-2.5 (0) and Layer III (1)
+      if (
+        versionBits === 1 ||
+        layerBits !== 1 ||
+        bitrateIdx === 0 ||
+        bitrateIdx === 15 ||
+        sampleRateIdx === 3
+      ) {
+        offset += 1;
+        continue;
+      }
+
+      const isMpeg1 = versionBits === 3;
+      const samplesPerFrame = isMpeg1 ? 1152 : 576;
+      const bitrateKbps = isMpeg1
+        ? MPEG1_LAYER3_BITRATES[bitrateIdx]
+        : MPEG2_LAYER3_BITRATES[bitrateIdx];
+      const sampleRate = isMpeg1
+        ? MPEG1_SAMPLE_RATES[sampleRateIdx]
+        : versionBits === 2
+          ? MPEG2_SAMPLE_RATES[sampleRateIdx]
+          : MPEG25_SAMPLE_RATES[sampleRateIdx];
+
+      if (!bitrateKbps || !sampleRate) {
+        offset += 1;
+        continue;
+      }
+
+      const frameSize =
+        Math.floor(
+          ((samplesPerFrame / 8) * (bitrateKbps * 1000)) / sampleRate,
+        ) + padding;
+
+      if (frameSize < 4) {
+        offset += 1;
+        continue;
+      }
+
+      if (offset + frameSize > buffer.length) {
+        if (validFrames === 0) {
+          offset += 1;
+          continue;
+        }
+        break;
+      }
+
+      totalDurationMs += (samplesPerFrame / sampleRate) * 1000;
+      validFrames += 1;
+      offset += frameSize;
+    }
+
+    return validFrames > 0 ? Math.round(totalDurationMs) : 0;
   }
 
   /**

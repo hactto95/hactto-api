@@ -2,7 +2,9 @@ import { CronExpression } from '@nestjs/schedule';
 
 export const HacttoCronExpression = {
   ...({} as typeof CronExpression),
+  MONDAY_AT_9AM: '0 0 9 * * 1',
   TUESDAY_AT_9AM: '0 0 9 * * 2',
+  WEDNESDAY_AT_9AM: '0 0 9 * * 3',
   THURSDAY_AT_9AM: '0 0 9 * * 4',
   FRIDAY_AT_9AM: '0 0 9 * * 5',
   SATURDAY_AT_9PM: '0 0 21 * * 6',

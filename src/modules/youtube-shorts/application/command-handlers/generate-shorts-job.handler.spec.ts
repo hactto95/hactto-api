@@ -1,7 +1,12 @@
-import { GenerateShortsJobHandler } from './generate-shorts-job.handler';
+import {
+  GenerateShortsJobHandler,
+  PREMIUM_ALGORITHM_TYPES,
+  pickRandomPremiumAlgorithm,
+} from './generate-shorts-job.handler';
 import { GenerateShortsJobCommand } from '../commands/generate-shorts-job.command';
 import { GeminiService } from '../../../../common/services/gemini.service';
 import { GoogleTtsService } from '../../infrastructure/services/google-tts.service';
+import { PremiumCommand } from '../../../lottery-analysis/domain/services/executor/commands/premium-command';
 import { prisma } from '../../../../libs/prisma';
 import {
   ShortsDayType,
@@ -100,53 +105,69 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     }
   });
 
-  it('normalizes legacy 2-digit trivia IDs and alternates themes on Tuesday and Thursday', () => {
+  it('normalizes legacy 2-digit trivia IDs and maps Mon/Tue/Wed/Thu 1:1 to Korea/Number/World/Science pools', () => {
     expect(normalizeLegacyTriviaId('kr-01')).toBe('kr-001');
     expect(normalizeLegacyTriviaId('hi-05')).toBe('wh-005');
     expect(normalizeLegacyTriviaId('sc-02')).toBe('sm-002');
     expect(normalizeLegacyTriviaId('ma-01')).toBe('sm-017');
 
-    // If last Tuesday job used legacy 'kr-01' (KOREA_LOTTO), next Tuesday job alternates to WORLD_HISTORY ('wh-001')
-    const tuePick = pickNextShortsTriviaByDay({
-      dayType: 'TUE_TRIVIA',
+    // MON_TRIVIA -> KOREA_LOTTO (skips legacy 'kr-01' -> 'kr-001' and picks 'kr-002')
+    const monPick = pickNextShortsTriviaByDay({
+      dayType: 'MON_TRIVIA',
       history: [{ triviaId: 'kr-01', triviaCycle: 1 }],
       episode: 1151,
     });
-    expect(tuePick.selectedCategory).toBe('WORLD_HISTORY');
-    expect(tuePick.trivia.id).toBe('wh-001');
+    expect(monPick.selectedCategory).toBe('KOREA_LOTTO');
+    expect(monPick.trivia.id).toBe('kr-002');
+    expect(monPick.triviaCycle).toBe(1);
+
+    // TUE_TRIVIA -> NUMBER_LORE
+    const tuePick = pickNextShortsTriviaByDay({
+      dayType: 'TUE_TRIVIA',
+      history: [{ triviaId: 'kr-001', triviaCycle: 1 }],
+      episode: 1151,
+    });
+    expect(tuePick.selectedCategory).toBe('NUMBER_LORE');
+    expect(tuePick.trivia.id).toBe('nl-001');
     expect(tuePick.triviaCycle).toBe(1);
 
-    // If last Thursday job used 'sm-001' (SCIENCE_MATH), next Thursday job alternates to NUMBER_LORE ('nl-001')
+    // WED_TRIVIA -> WORLD_HISTORY (skips legacy 'hi-01' -> 'wh-001' and picks 'wh-002')
+    const wedPick = pickNextShortsTriviaByDay({
+      dayType: 'WED_TRIVIA',
+      history: [{ triviaId: 'hi-01', triviaCycle: 1 }],
+      episode: 1151,
+    });
+    expect(wedPick.selectedCategory).toBe('WORLD_HISTORY');
+    expect(wedPick.trivia.id).toBe('wh-002');
+    expect(wedPick.triviaCycle).toBe(1);
+
+    // THU_TRIVIA -> SCIENCE_MATH (skips 'sm-001' and picks 'sm-002')
     const thuPick = pickNextShortsTriviaByDay({
       dayType: 'THU_TRIVIA',
       history: [{ triviaId: 'sm-001', triviaCycle: 1 }],
       episode: 1151,
     });
-    expect(thuPick.selectedCategory).toBe('NUMBER_LORE');
-    expect(thuPick.trivia.id).toBe('nl-001');
+    expect(thuPick.selectedCategory).toBe('SCIENCE_MATH');
+    expect(thuPick.trivia.id).toBe('sm-002');
     expect(thuPick.triviaCycle).toBe(1);
   });
 
-  it('automatically promotes triviaCycle from 1 to 2 when all 410 day-type questions are exhausted', () => {
-    const allTuesdayIds = [
-      ...THEME_QUESTION_POOLS.KOREA_LOTTO.map((q) => q.id),
-      ...THEME_QUESTION_POOLS.WORLD_HISTORY.map((q) => q.id),
-    ];
-    expect(allTuesdayIds).toHaveLength(410);
+  it('automatically promotes triviaCycle from 1 to 2 when all 205 day-type questions are exhausted', () => {
+    const allMondayIds = THEME_QUESTION_POOLS.KOREA_LOTTO.map((q) => q.id);
+    expect(allMondayIds).toHaveLength(205);
 
-    const exhaustedCycle1History = allTuesdayIds.map((id) => ({
+    const exhaustedCycle1History = allMondayIds.map((id) => ({
       triviaId: id,
       triviaCycle: 1,
     }));
 
     const cycle2Pick = pickNextShortsTriviaByDay({
-      dayType: 'TUE_TRIVIA',
+      dayType: 'MON_TRIVIA',
       history: exhaustedCycle1History,
-      episode: 1561,
+      episode: 1356,
     });
 
     expect(cycle2Pick.triviaCycle).toBe(2);
-    // Last item in exhaustedCycle1History was wh-205 (WORLD_HISTORY), so Cycle 2 starts by alternating back to KOREA_LOTTO (kr-001)
     expect(cycle2Pick.selectedCategory).toBe('KOREA_LOTTO');
     expect(cycle2Pick.trivia.id).toBe('kr-001');
   });
@@ -203,7 +224,30 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     );
   });
 
-  it('generates Tuesday Trivia Shorts job with an unseen trivia item, triviaCycle=1, and 5-second hactto.com outro', async () => {
+  it('generates Monday Korea Lotto Trivia Shorts job with MON_TRIVIA dayType, KOREA_LOTTO question, and 5-second hactto.com outro', async () => {
+    const res = await handler.execute(
+      new GenerateShortsJobCommand(ShortsDayType.MON_TRIVIA, 1151, true),
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.skipped).toBe(false);
+    expect(res.job.dayType).toBe(ShortsDayType.MON_TRIVIA);
+    expect(res.job.status).toBe(ShortsJobStatus.READY_FOR_REVIEW);
+    expect(res.job.triviaId).toBe('kr-001');
+    expect(res.job.triviaCycle).toBe(1);
+
+    const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.dayType).toBe(ShortsDayType.MON_TRIVIA);
+    expect(manifest.trivia.category).toBe('KOREA_LOTTO');
+    expect(manifest.trivia.triviaCycle).toBe(1);
+    expect(manifest.scenes[0].id).toBe('mon-intro');
+    expect(manifest.scenes[manifest.scenes.length - 1].type).toBe('OUTRO');
+    expect(
+      manifest.scenes[manifest.scenes.length - 1].durationInFrames,
+    ).toBeGreaterThanOrEqual(150);
+  });
+
+  it('generates Tuesday Number Lore Trivia Shorts job with TUE_TRIVIA dayType and NUMBER_LORE question', async () => {
     const res = await handler.execute(
       new GenerateShortsJobCommand(ShortsDayType.TUE_TRIVIA, 1151, true),
     );
@@ -212,18 +256,39 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(res.skipped).toBe(false);
     expect(res.job.dayType).toBe(ShortsDayType.TUE_TRIVIA);
     expect(res.job.status).toBe(ShortsJobStatus.READY_FOR_REVIEW);
-    expect(res.job.triviaId).toBe('kr-001');
+    expect(res.job.triviaId).toBe('nl-001');
     expect(res.job.triviaCycle).toBe(1);
 
     const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.dayType).toBe(ShortsDayType.TUE_TRIVIA);
+    expect(manifest.trivia.category).toBe('NUMBER_LORE');
     expect(manifest.trivia.triviaCycle).toBe(1);
+    expect(manifest.scenes[0].id).toBe('tue-intro');
     expect(manifest.scenes[manifest.scenes.length - 1].type).toBe('OUTRO');
     expect(
       manifest.scenes[manifest.scenes.length - 1].durationInFrames,
     ).toBeGreaterThanOrEqual(150);
   });
 
-  it('generates Thursday Science/Math Trivia Shorts job with THU_TRIVIA dayType and science/math question', async () => {
+  it('generates Wednesday World History Trivia Shorts job with WED_TRIVIA dayType and WORLD_HISTORY question', async () => {
+    const res = await handler.execute(
+      new GenerateShortsJobCommand(ShortsDayType.WED_TRIVIA, 1151, true),
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.skipped).toBe(false);
+    expect(res.job.dayType).toBe(ShortsDayType.WED_TRIVIA);
+    expect(res.job.status).toBe(ShortsJobStatus.READY_FOR_REVIEW);
+    expect(res.job.triviaId).toBe('wh-001');
+    expect(res.job.triviaCycle).toBe(1);
+
+    const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.dayType).toBe(ShortsDayType.WED_TRIVIA);
+    expect(manifest.trivia.category).toBe('WORLD_HISTORY');
+    expect(manifest.scenes[0].id).toBe('wed-intro');
+  });
+
+  it('generates Thursday Science/Math Trivia Shorts job with THU_TRIVIA dayType and SCIENCE_MATH question', async () => {
     const res = await handler.execute(
       new GenerateShortsJobCommand(ShortsDayType.THU_TRIVIA, 1151, true),
     );
@@ -246,17 +311,223 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     );
   });
 
-  it('generates Friday Recommendation Shorts job with 5 games (Games A-E) persisted in recommendedGames', async () => {
+  it('deduplicates triviaId globally across day types so MON_TRIVIA skips previously used kr-001 / legacy kr-01 and picks kr-002', async () => {
+    (prisma.youtubeShortsJob.findMany as jest.Mock).mockResolvedValueOnce([
+      { triviaId: 'kr-01', triviaCycle: 1 },
+    ]);
+
+    const res = await handler.execute(
+      new GenerateShortsJobCommand(ShortsDayType.MON_TRIVIA, 1152, true),
+    );
+
+    expect(prisma.youtubeShortsJob.findMany).toHaveBeenCalledWith({
+      where: {
+        status: { not: ShortsJobStatus.FAILED },
+        triviaId: { not: null },
+      },
+      select: { triviaId: true, triviaCycle: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(res.success).toBe(true);
+    expect(res.job.dayType).toBe(ShortsDayType.MON_TRIVIA);
+    expect(res.job.triviaId).toBe('kr-002');
+    expect(res.job.triviaCycle).toBe(1);
+  });
+
+  it('generates Friday Recommendation Shorts job with 5 games (1 PREMIUM + 4 STANDARD) using DB PREMIUM prediction when available', async () => {
+    const executeSpy = jest.spyOn(PremiumCommand.prototype, 'execute');
+
+    (prisma.prediction.findMany as jest.Mock)
+      // 1st call: PREMIUM lookup
+      .mockResolvedValueOnce([
+        {
+          id: 101,
+          episode: 1151,
+          algorithmType: 'BAYESIAN_PREMIUM',
+          numbers: JSON.stringify([2, 9, 17, 24, 33, 41]),
+          algorithm: {
+            name: '핵또 베이지안 디리클레 연쇄 추론 알고리즘',
+            description: '베이지안 프리미엄 설명',
+            tier: 'PREMIUM',
+          },
+        },
+      ])
+      // 2nd call: STANDARD lookup (includes a PREMIUM entry that must be filtered out)
+      .mockResolvedValueOnce([
+        {
+          id: 101,
+          episode: 1151,
+          algorithmType: 'BAYESIAN_PREMIUM',
+          numbers: JSON.stringify([2, 9, 17, 24, 33, 41]),
+          algorithm: { tier: 'PREMIUM' },
+        },
+        {
+          id: 201,
+          episode: 1151,
+          algorithmType: 'SUM_BALANCE',
+          numbers: JSON.stringify([3, 10, 18, 25, 34, 42]),
+          algorithm: {
+            name: '총합 밸런스',
+            description: '총합 밸런스 설명',
+            tier: 'STANDARD',
+          },
+        },
+        {
+          id: 202,
+          episode: 1151,
+          algorithmType: 'PAIR_FREQUENCY',
+          numbers: JSON.stringify([4, 12, 20, 27, 36, 44]),
+          algorithm: {
+            name: '동반 출현 페어',
+            description: '페어 설명',
+            tier: 'STANDARD',
+          },
+        },
+        {
+          id: 203,
+          episode: 1151,
+          algorithmType: 'TOTAL_MAX_COUNT_WEIGHTS',
+          numbers: JSON.stringify([5, 14, 21, 29, 37, 45]),
+          algorithm: {
+            name: '최다 출현 가중치',
+            description: '가중치 설명',
+            tier: 'STANDARD',
+          },
+        },
+        {
+          id: 204,
+          episode: 1151,
+          algorithmType: 'SUM_ODD_EVEN_BALANCE',
+          numbers: JSON.stringify([6, 15, 22, 30, 38, 43]),
+          algorithm: {
+            name: '홀짝 밸런스',
+            description: '홀짝 설명',
+            tier: 'STANDARD',
+          },
+        },
+      ]);
+
     const res = await handler.execute(
       new GenerateShortsJobCommand(ShortsDayType.FRI_RECOMMEND, 1151, true),
     );
 
     expect(res.success).toBe(true);
+    expect(executeSpy).not.toHaveBeenCalled();
+
+    const games = JSON.parse(res.job.recommendedGames!);
+    expect(games).toHaveLength(5);
+    expect(games.map((g: any) => g.label)).toEqual([
+      '게임 A',
+      '게임 B',
+      '게임 C',
+      '게임 D',
+      '게임 E',
+    ]);
+    expect(games[0].tier).toBe('PREMIUM');
+    expect(games[0].numbers).toEqual([2, 9, 17, 24, 33, 41]);
+    expect(games.slice(1).every((g: any) => g.tier === 'STANDARD')).toBe(true);
+
+    const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.recommendation.bestPickGame.label).toBe('게임 A');
+    expect(manifest.recommendation.bestPickGame.tier).toBe('PREMIUM');
+    expect(manifest.recommendation.bestPickGame.numbers).toEqual([
+      2, 9, 17, 24, 33, 41,
+    ]);
+
+    executeSpy.mockRestore();
+  });
+
+  it('executes PremiumCommand on-the-fly when no DB PREMIUM prediction exists and tags Game A as PREMIUM', async () => {
+    expect(PREMIUM_ALGORITHM_TYPES).toHaveLength(7);
+    expect(pickRandomPremiumAlgorithm(PREMIUM_ALGORITHM_TYPES, () => 0)).toBe(
+      'MUTUAL_INFORMATION_PREMIUM',
+    );
+    expect(
+      pickRandomPremiumAlgorithm(PREMIUM_ALGORITHM_TYPES, () => 0.999),
+    ).toBe('ENSEMBLE_PREMIUM');
+
+    const executeSpy = jest
+      .spyOn(PremiumCommand.prototype, 'execute')
+      .mockResolvedValue([39, 7, 14, 28, 1, 45]);
+
+    const res = await handler.execute(
+      new GenerateShortsJobCommand(ShortsDayType.FRI_RECOMMEND, 1151, true),
+    );
+
+    expect(res.success).toBe(true);
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+
     const games = JSON.parse(res.job.recommendedGames!);
     expect(games).toHaveLength(5);
     expect(games[0].label).toBe('게임 A');
+    expect(games[0].tier).toBe('PREMIUM');
+    expect(games[0].numbers).toEqual([1, 7, 14, 28, 39, 45]);
     expect(games[4].label).toBe('게임 E');
-    expect(games[0].numbers).toHaveLength(6);
+    expect(games.slice(1).every((g: any) => g.tier === 'STANDARD')).toBe(true);
+
+    const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.recommendation.bestPickGame.label).toBe('게임 A');
+    expect(manifest.recommendation.bestPickGame.tier).toBe('PREMIUM');
+
+    executeSpy.mockRestore();
+  });
+
+  it('gracefully falls back to 5 STANDARD games when on-the-fly PremiumCommand throws', async () => {
+    const executeSpy = jest
+      .spyOn(PremiumCommand.prototype, 'execute')
+      .mockRejectedValue(new Error('Simulated premium execution failure'));
+
+    const res = await handler.execute(
+      new GenerateShortsJobCommand(ShortsDayType.FRI_RECOMMEND, 1151, true),
+    );
+
+    expect(res.success).toBe(true);
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+
+    const games = JSON.parse(res.job.recommendedGames!);
+    expect(games).toHaveLength(5);
+    expect(games.map((g: any) => g.label)).toEqual([
+      '게임 A',
+      '게임 B',
+      '게임 C',
+      '게임 D',
+      '게임 E',
+    ]);
+    expect(games.every((g: any) => g.tier === 'STANDARD')).toBe(true);
+
+    const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.recommendation.bestPickGame.tier).toBe('STANDARD');
+
+    executeSpy.mockRestore();
+  });
+
+  it('gracefully falls back to 5 STANDARD games when on-the-fly PremiumCommand times out', async () => {
+    jest.useFakeTimers();
+    const executeSpy = jest
+      .spyOn(PremiumCommand.prototype, 'execute')
+      .mockImplementation(() => new Promise<number[]>(() => {}));
+
+    const executePromise = handler.execute(
+      new GenerateShortsJobCommand(ShortsDayType.FRI_RECOMMEND, 1151, true),
+    );
+
+    await jest.advanceTimersByTimeAsync(5000);
+    const res = await executePromise;
+
+    jest.useRealTimers();
+    executeSpy.mockRestore();
+
+    expect(res.success).toBe(true);
+    const games = JSON.parse(res.job.recommendedGames!);
+    expect(games).toHaveLength(5);
+    expect(games.map((g: any) => g.label)).toEqual([
+      '게임 A',
+      '게임 B',
+      '게임 C',
+      '게임 D',
+      '게임 E',
+    ]);
+    expect(games.every((g: any) => g.tier === 'STANDARD')).toBe(true);
   });
 
   it('generates Sunday Review Shorts job comparing Friday recommended 5 games against actual winning numbers', async () => {
