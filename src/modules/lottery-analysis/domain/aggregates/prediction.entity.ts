@@ -5,6 +5,7 @@ import { AnalysisWinningNumber } from './winning-number.entity';
 import { Weights } from '../vos/weights.vo';
 import { PredictionAnalyzedEvent } from '../events/prediction-analyzed.event';
 import { DomainAlgorithm } from './algorithm.entity';
+import { PremiumInsight } from '../strategies/premium/core/premium-types';
 
 export class DomainPrediction extends AggregateRoot {
   public id?: number;
@@ -14,6 +15,9 @@ export class DomainPrediction extends AggregateRoot {
   public readonly numberSet: LottoNumberSet;
   public readonly userId?: string;
   public analysis: DomainAnalysis;
+  public insight?: PremiumInsight;
+  public chargedHon: number;
+  public listPriceHon: number;
 
   constructor(
     algorithm: DomainAlgorithm,
@@ -23,6 +27,9 @@ export class DomainPrediction extends AggregateRoot {
     analysis: DomainAnalysis,
     id?: number,
     userId?: string,
+    insight?: PremiumInsight,
+    chargedHon: number = 0,
+    listPriceHon?: number,
   ) {
     super();
     this.algorithm = algorithm;
@@ -32,6 +39,9 @@ export class DomainPrediction extends AggregateRoot {
     this.id = id;
     this.userId = userId;
     this.analysis = analysis;
+    this.insight = insight;
+    this.chargedHon = chargedHon;
+    this.listPriceHon = listPriceHon ?? algorithm.complexity ?? 0;
   }
 
   isNonZero(): boolean {

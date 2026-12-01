@@ -8,7 +8,8 @@ export const pairFrequency: FrequencyFunction = (
   const pairScore: Map<string, number> = new Map();
 
   for (const draw of data) {
-    const numbers = draw.slice(0, 6);
+    const numbers = draw.slice(0, 6).filter((n) => n >= 1 && n <= 45);
+    if (numbers.length < 6) continue;
 
     for (let i = 0; i < numbers.length - 1; i++) {
       for (let j = i + 1; j < numbers.length; j++) {

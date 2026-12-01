@@ -29,12 +29,14 @@ export class UpdateAlgorithmHandler implements ICommandHandler<UpdateAlgorithmCo
         command.description !== undefined
           ? command.description
           : existing.description,
+        command.tier !== undefined ? command.tier : existing.tier,
       ),
     );
 
     await this.algorithmRepository.update(algorithm);
 
     await this.redisService.del('algorithm:all');
+    await this.redisService.del('algorithm:all:averages-list');
     await this.redisService.del(`algorithm:${command.type}`);
 
     algorithm.updated();

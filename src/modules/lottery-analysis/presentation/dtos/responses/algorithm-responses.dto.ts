@@ -8,6 +8,9 @@ export class AlgorithmResponsesDto {
   complexity: number;
 
   @Expose()
+  tier?: string;
+
+  @Expose()
   name?: string;
 
   @Expose()

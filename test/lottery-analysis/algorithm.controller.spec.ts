@@ -5,6 +5,8 @@ import { GetAlgorithmTypeQuery } from '../../src/modules/lottery-analysis/applic
 import { GetPredictionHistoryQuery } from '../../src/modules/lottery-analysis/application/queries/get-prediction-history.query';
 import { GeneratePredictionCommand } from '../../src/modules/lottery-analysis/application/commands/generate-prediction.command';
 import { RedisService } from '../../src/helpers/redis/application/redis.service';
+import { PremiumAccessPolicy } from '../../src/modules/lottery-analysis/application/services/premium-access.policy';
+import { JwtAuthGuard } from '../../src/common/guards/jwt-auth.guard';
 
 describe('AlgorithmController', () => {
   let controller: AlgorithmController;
@@ -26,13 +28,28 @@ describe('AlgorithmController', () => {
         { provide: CommandBus, useValue: mockCommandBus },
         { provide: QueryBus, useValue: mockQueryBus },
         {
+          provide: PremiumAccessPolicy,
+          useValue: {
+            getStatus: jest.fn().mockResolvedValue({
+              gateEnabled: false,
+              isSubscriber: false,
+              freeTrialUsed: 0,
+              freeTrialRemaining: 5,
+              freeTrialTotal: 5,
+            }),
+          },
+        },
+        {
           provide: RedisService,
           useValue: {
             validateMasterKey: jest.fn(),
           },
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     controller = module.get<AlgorithmController>(AlgorithmController);
   });
@@ -60,7 +77,9 @@ describe('AlgorithmController', () => {
       const mockHistory = [{ id: 'pred-1', numbers: [1, 2, 3, 4, 5, 6] }];
       mockQueryBus.execute.mockResolvedValue(mockHistory);
 
-      const response = await controller.getHistory('visitor-1');
+      const response = await controller.getHistory({
+        user: { sub: 'visitor-1' },
+      });
 
       expect(response).toBeDefined();
       expect(mockQueryBus.execute).toHaveBeenCalledWith(
@@ -110,7 +129,7 @@ describe('AlgorithmController', () => {
       const response = await controller.generatePrediction(
         'MIN_COUNT',
         { weights: [1, 2, 3], oddCount: 3 },
-        'visitor-1',
+        { user: { sub: 'visitor-1' } },
       );
 
       expect(response).toBeDefined();

@@ -98,6 +98,7 @@ export class GetPredictionHistoryHandler implements IQueryHandler<GetPredictionH
           algorithm: result.algorithm,
           episode: result.episode,
           numbers: predictedNumbers,
+          insight: result.insight ?? null,
           matchResult,
           analysis: result.analysis
             ? {
