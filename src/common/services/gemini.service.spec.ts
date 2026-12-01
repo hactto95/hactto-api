@@ -153,4 +153,136 @@ describe('GeminiService', () => {
     global.fetch = globalFetch;
     delete process.env.GEMINI_MODEL;
   });
+
+  describe('YouTube Shorts script generators', () => {
+    const originalApiKey = process.env.GEMINI_API_KEY;
+
+    beforeEach(() => {
+      delete process.env.GEMINI_API_KEY;
+      service = new GeminiService();
+    });
+
+    afterEach(() => {
+      if (originalApiKey === undefined) {
+        delete process.env.GEMINI_API_KEY;
+      } else {
+        process.env.GEMINI_API_KEY = originalApiKey;
+      }
+    });
+
+    const assertShortsScenePacingAndOutro = (
+      scenes: Array<{
+        id: string;
+        type: 'INTRO' | 'BODY' | 'OUTRO';
+        narration: string;
+        subtitle: string;
+        minDurationMs?: number;
+        postSpeechHoldMs?: number;
+        visualData?: Record<string, any>;
+      }>,
+    ) => {
+      const nonOutroScenes = scenes.filter((s) => s.type !== 'OUTRO');
+      const outroScene = scenes.find((s) => s.type === 'OUTRO');
+
+      expect(nonOutroScenes.length).toBeGreaterThan(0);
+      for (const scene of nonOutroScenes) {
+        expect(scene.minDurationMs).toBeDefined();
+        expect(scene.minDurationMs).toBeLessThanOrEqual(1500);
+      }
+
+      expect(outroScene).toBeDefined();
+      expect(outroScene?.minDurationMs).toBe(3500);
+      expect(outroScene?.narration).toContain('핵또');
+      expect(outroScene?.narration).not.toContain('hactto.com');
+      expect(outroScene?.subtitle).toContain('hactto.com');
+      expect(outroScene?.visualData?.domain).toBe('hactto.com');
+    };
+
+    it('generateTuesdayTriviaShorts uses 1500ms non-OUTRO minDurationMs, 3000ms question hold, and 3500ms OUTRO with 핵또 narration', async () => {
+      const result = await service.generateTuesdayTriviaShorts({
+        episode: 1150,
+        dayType: 'TUE_TRIVIA',
+        trivia: {
+          id: 'trivia-1',
+          categoryLabel: '한국 로또',
+          difficulty: '보통',
+          question: '로또 1등 당첨 확률은 약 몇 분의 1일까요?',
+          options: ['100만', '814만', '1500만'],
+          answer: '814만',
+          funFactTitle: '814만 5,060분의 1의 기적',
+          explanation:
+            '45개의 숫자 중 6개를 뽑는 조합은 총 8,145,060가지입니다.',
+        },
+      });
+
+      assertShortsScenePacingAndOutro(result.scenes);
+      const questionScene = result.scenes.find((s) => s.id === 'tue-intro');
+      expect(questionScene?.postSpeechHoldMs).toBe(3000);
+    });
+
+    it('generateFridayRecommendShorts uses 1500ms non-OUTRO minDurationMs and 3500ms OUTRO with 핵또 narration', async () => {
+      const result = await service.generateFridayRecommendShorts({
+        episode: 1151,
+        prevRound: 1150,
+        prevWinningNumbers: [4, 8, 18, 24, 37, 45],
+        prevBonusNumber: 7,
+        recentHotNumbers: [18, 24, 37, 45],
+        recentColdNumbers: [1, 5, 12, 40],
+        recommendedGames: [
+          {
+            label: '게임 A',
+            numbers: [3, 8, 19, 24, 33, 42],
+            matchWithPrevious: 2,
+            sourceType: 'ALGORITHM',
+            sourceName: '핵또 총합 밸런스 알고리즘',
+            description: '총합 밸런스 최적화',
+          },
+          {
+            label: '게임 B',
+            numbers: [4, 11, 18, 27, 35, 44],
+            matchWithPrevious: 2,
+            sourceType: 'ALGORITHM',
+            sourceName: '핵또 핫볼 가중치 알고리즘',
+            description: '최근 다출현 번호 반영',
+          },
+        ],
+        bestPickGame: {
+          label: '게임 A',
+          numbers: [3, 8, 19, 24, 33, 42],
+          sourceName: '핵또 총합 밸런스 알고리즘',
+          reason: '총합 및 홀짝 균형 우수',
+        },
+      });
+
+      assertShortsScenePacingAndOutro(result.scenes);
+    });
+
+    it('generateSundayReviewShorts uses 1500ms non-OUTRO minDurationMs and 3500ms OUTRO with 핵또 narration', async () => {
+      const result = await service.generateSundayReviewShorts({
+        episode: 1151,
+        winningNumbers: [3, 11, 18, 24, 33, 44],
+        bonusNumber: 9,
+        oddEvenRatio: '3:3',
+        highLowRatio: '3:3',
+        sumTotal: 133,
+        acValue: 8,
+        carryOverNumbers: [18, 24],
+        consecutivePairs: [],
+        gameComparisons: [
+          {
+            label: '게임 A',
+            sourceName: '핵또 총합 밸런스 알고리즘',
+            numbers: [3, 8, 19, 24, 33, 42],
+            matchedNumbers: [3, 24, 33],
+            bonusMatched: false,
+            nearMissNumbers: [19],
+            matchCount: 3,
+            rankLabel: '5등',
+          },
+        ],
+      });
+
+      assertShortsScenePacingAndOutro(result.scenes);
+    });
+  });
 });
