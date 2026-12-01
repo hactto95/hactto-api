@@ -1,5 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { sanitizeTriviaNarrationForTts } from '../../modules/youtube-shorts/domain/constants/lotto-trivia.constants';
+import {
+  sanitizeTriviaNarrationForTts,
+  TriviaShortsDayType,
+} from '../../modules/youtube-shorts/domain/constants/lotto-trivia.constants';
 
 export interface AnalyzedGameInfo {
   label: string;
@@ -8,6 +11,7 @@ export interface AnalyzedGameInfo {
   sourceType: 'ALGORITHM' | 'HISTORICAL_PATTERN' | 'HYBRID';
   sourceName: string;
   description: string;
+  tier?: 'PREMIUM' | 'STANDARD';
 }
 
 export interface LottoBriefingContext {
@@ -46,7 +50,7 @@ export interface ShortsScriptGenerationResult {
 
 export interface TuesdayTriviaShortsContext {
   episode: number;
-  dayType?: 'TUE_TRIVIA' | 'THU_TRIVIA';
+  dayType?: TriviaShortsDayType;
   triviaCycle?: number;
   trivia: {
     id: string;
@@ -74,6 +78,7 @@ export interface FridayRecommendShortsContext {
     numbers: number[];
     sourceName: string;
     reason: string;
+    tier?: 'PREMIUM' | 'STANDARD';
   };
 }
 
@@ -310,39 +315,102 @@ ${ctx.analyzedGames
   }
 
   /**
-   * 화요일(TUE_TRIVIA: 한국로또/세계로또) & 목요일(THU_TRIVIA: 과학·확률/숫자의 신비) 상식 숏츠 대본 생성
+   * 월(MON_TRIVIA: 국내 로또), 화(TUE_TRIVIA: 수학·숫자), 수(WED_TRIVIA: 해외 로또), 목(THU_TRIVIA: 과학·확률) 상식 숏츠 대본 생성
    */
   async generateTuesdayTriviaShorts(
     ctx: TuesdayTriviaShortsContext,
   ): Promise<ShortsScriptGenerationResult> {
-    const isThursday = ctx.dayType === 'THU_TRIVIA';
+    const resolvedDayType: TriviaShortsDayType = ctx.dayType || 'TUE_TRIVIA';
     const cleanQuestion = sanitizeTriviaNarrationForTts(ctx.trivia.question);
-    const seriesLabel = isThursday ? '핵또 과학·수학 상식' : '핵또 로또 상식';
-    const introHook = isThursday ? '로또 과학·수학 퀴즈!' : '로또 상식 퀴즈!';
-    const hashtagLine = isThursday
-      ? '#로또 #로또과학 #로또수학 #로또확률 #숫자상식 #핵또 #hactto #Shorts'
-      : '#로또 #로또상식 #세계로또 #로또역사 #핵또 #hactto #Shorts';
-    const defaultTags = isThursday
-      ? [
+
+    const dayMetaMap: Record<
+      TriviaShortsDayType,
+      {
+        seriesLabel: string;
+        introHook: string;
+        hashtagLine: string;
+        defaultTags: string[];
+        scenePrefix: string;
+        dayThemePersona: string;
+      }
+    > = {
+      MON_TRIVIA: {
+        seriesLabel: '핵또 국내 로또 퀴즈',
+        introHook: '국내 로또 퀴즈!',
+        hashtagLine: '#로또 #로또645 #국내로또 #로또상식 #핵또 #hactto #Shorts',
+        defaultTags: [
           '로또',
-          '로또과학',
-          '로또수학',
-          '로또확률',
-          '숫자상식',
+          '로또645',
+          '국내로또',
+          '로또상식',
           '핵또',
           'hactto',
           'Shorts',
-        ]
-      : [
+        ],
+        scenePrefix: 'mon',
+        dayThemePersona: '월요일 [국내 로또 6/45 퀴즈] 특집',
+      },
+      TUE_TRIVIA: {
+        seriesLabel: '핵또 수학·숫자 퀴즈',
+        introHook: '로또 수학·숫자 퀴즈!',
+        hashtagLine:
+          '#로또 #로또수학 #숫자상식 #수학퀴즈 #핵또 #hactto #Shorts',
+        defaultTags: [
           '로또',
-          '로또상식',
+          '로또수학',
+          '숫자상식',
+          '수학퀴즈',
+          '핵또',
+          'hactto',
+          'Shorts',
+        ],
+        scenePrefix: 'tue',
+        dayThemePersona: '화요일 [수학·숫자의 신비 퀴즈] 특집',
+      },
+      WED_TRIVIA: {
+        seriesLabel: '핵또 해외 로또 퀴즈',
+        introHook: '해외 로또 퀴즈!',
+        hashtagLine:
+          '#로또 #해외로또 #세계로또 #로또역사 #핵또 #hactto #Shorts',
+        defaultTags: [
+          '로또',
+          '해외로또',
           '세계로또',
           '로또역사',
           '핵또',
           'hactto',
           'Shorts',
-        ];
-    const scenePrefix = isThursday ? 'thu' : 'tue';
+        ],
+        scenePrefix: 'wed',
+        dayThemePersona: '수요일 [해외·세계 로또 역사 퀴즈] 특집',
+      },
+      THU_TRIVIA: {
+        seriesLabel: '핵또 과학·확률 퀴즈',
+        introHook: '로또 과학·확률 퀴즈!',
+        hashtagLine:
+          '#로또 #로또과학 #로또확률 #과학퀴즈 #핵또 #hactto #Shorts',
+        defaultTags: [
+          '로또',
+          '로또과학',
+          '로또확률',
+          '과학퀴즈',
+          '핵또',
+          'hactto',
+          'Shorts',
+        ],
+        scenePrefix: 'thu',
+        dayThemePersona: '목요일 [추첨 과학·확률 퀴즈] 특집',
+      },
+    };
+
+    const {
+      seriesLabel,
+      introHook,
+      hashtagLine,
+      defaultTags,
+      scenePrefix,
+      dayThemePersona,
+    } = dayMetaMap[resolvedDayType];
 
     const fallback: ShortsScriptGenerationResult = {
       title: `${ctx.trivia.funFactTitle} | ${seriesLabel} #Shorts`,
@@ -367,7 +435,7 @@ ${ctx.analyzedGames
             `${introHook} ${cleanQuestion} 정답은 잠시 후 공개됩니다!`,
           ),
           subtitle: `Q. ${ctx.trivia.question}`,
-          minDurationMs: 3500,
+          minDurationMs: 1500,
           postSpeechHoldMs: 3000,
           visualData: {
             phase: 'QUESTION',
@@ -384,7 +452,7 @@ ${ctx.analyzedGames
             `정답은 바로 ${ctx.trivia.answer}입니다! ${ctx.trivia.funFactTitle}`,
           ),
           subtitle: `정답: ${ctx.trivia.answer} — ${ctx.trivia.funFactTitle}`,
-          minDurationMs: 4000,
+          minDurationMs: 1500,
           visualData: {
             phase: 'ANSWER',
             answer: ctx.trivia.answer,
@@ -397,7 +465,7 @@ ${ctx.analyzedGames
           type: 'BODY',
           narration: sanitizeTriviaNarrationForTts(ctx.trivia.explanation),
           subtitle: ctx.trivia.explanation,
-          minDurationMs: 6500,
+          minDurationMs: 1500,
           visualData: {
             phase: 'EXPLANATION',
             funFactTitle: ctx.trivia.funFactTitle,
@@ -408,10 +476,10 @@ ${ctx.analyzedGames
           id: 'scene-outro',
           type: 'OUTRO',
           narration:
-            '데이터로 분석하는 스마트한 로또, 지금 검색창에 hactto.com 을 입력하세요!',
+            '데이터로 분석하는 스마트한 로또, 지금 검색창에 핵또를 입력하세요!',
           subtitle:
             '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
-          minDurationMs: 5000,
+          minDurationMs: 3500,
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',
@@ -419,10 +487,6 @@ ${ctx.analyzedGames
         },
       ],
     };
-
-    const dayThemePersona = isThursday
-      ? '목요일 [추첨 과학·확률 및 숫자의 유래와 신비] 특집'
-      : '화요일 [한국 로또 6/45 및 세계·역사 로또] 특집';
 
     const prompt = `
 당신은 유튜브 숏츠 조회수 100만을 만드는 핵또(Hactto) 공식 AI 크리에이터입니다.
@@ -506,7 +570,7 @@ ${ctx.analyzedGames
         type: 'BODY',
         narration: `${game.label}, ${game.sourceName} 추천 번호는 ${game.numbers.join(', ')}번입니다.`,
         subtitle: `${game.label} [${game.sourceName}]: ${game.numbers.join(' · ')}`,
-        minDurationMs: 3600,
+        minDurationMs: 1500,
         visualData: {
           phase: 'GAME_CARD',
           gameIndex: idx,
@@ -514,6 +578,7 @@ ${ctx.analyzedGames
           numbers: game.numbers,
           sourceName: game.sourceName,
           description: game.description,
+          tier: game.tier,
           isBestPick: game.label === ctx.bestPickGame.label,
         },
       }),
@@ -550,7 +615,7 @@ ${ctx.analyzedGames
           type: 'INTRO',
           narration: `이번 주 토요일 제 ${ctx.episode}회 로또! 최근 5회차 핫볼 ${hotPreview}번 흐름까지 반영한 핵또 AI 추천 5조합을 지금 공개합니다!`,
           subtitle: `제 ${ctx.episode}회 핵또 AI 추천 5조합 전격 공개!`,
-          minDurationMs: 4200,
+          minDurationMs: 1500,
           visualData: {
             phase: 'INTRO',
             episode: ctx.episode,
@@ -564,7 +629,7 @@ ${ctx.analyzedGames
           type: 'BODY',
           narration: `이번 주 핵또 AI의 원픽은 ${ctx.bestPickGame.label}! 지금 화면을 캡처해 두시고 일요일 당첨 결과 분석에서 함께 확인해 보세요!`,
           subtitle: `AI 원픽: ${ctx.bestPickGame.label} (${ctx.bestPickGame.numbers.join(' · ')}) — 화면 캡처 필수!`,
-          minDurationMs: 4500,
+          minDurationMs: 1500,
           visualData: {
             phase: 'SUMMARY_CAPTURE',
             episode: ctx.episode,
@@ -576,10 +641,10 @@ ${ctx.analyzedGames
           id: 'scene-outro',
           type: 'OUTRO',
           narration:
-            '데이터로 분석하는 스마트한 로또, 지금 검색창에 hactto.com 을 입력하세요!',
+            '데이터로 분석하는 스마트한 로또, 지금 검색창에 핵또를 입력하세요!',
           subtitle:
             '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
-          minDurationMs: 5000,
+          minDurationMs: 3500,
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',
@@ -588,22 +653,30 @@ ${ctx.analyzedGames
       ],
     };
 
+    const premiumGame = ctx.recommendedGames.find((g) => g.tier === 'PREMIUM');
+    const standardCount = ctx.recommendedGames.filter(
+      (g) => g.tier !== 'PREMIUM',
+    ).length;
+
     const prompt = `
 당신은 핵또(Hactto) 공식 AI 로또 분석 크리에이터입니다.
 제 ${ctx.episode}회 로또 추첨을 앞둔 금요일 번호 추천 숏츠의 인트로와 원픽 마무리 멘트를 JSON으로 작성해 주세요.
+이번 주 추천 5조합은 최상위 플래그십 PREMIUM 알고리즘 1종(${premiumGame ? `${premiumGame.label} - ${premiumGame.sourceName}` : ctx.bestPickGame.sourceName})과 검증된 STANDARD 알고리즘 ${standardCount || 4}종으로 구성되어 있습니다.
+특히 PREMIUM 알고리즘 조합을 이번 주 핵심 AI ONE-PICK(원픽)으로 강조해 주세요.
 
 [데이터]
 - 대상 회차: 제 ${ctx.episode}회
+- 조합 구성: 플래그십 PREMIUM 1종 + STANDARD ${standardCount || 4}종 (총 ${ctx.recommendedGames.length}조합)
 - 최근 5회차 다출현 HOT 볼: ${hotPreview}
 - 최근 5회차 미출현 COLD 볼: ${coldPreview}
-- AI 원픽 조합: ${ctx.bestPickGame.label} (${ctx.bestPickGame.numbers.join(', ')}) - ${ctx.bestPickGame.sourceName} (${ctx.bestPickGame.reason})
+- AI ONE-PICK(원픽) 조합${ctx.bestPickGame.tier === 'PREMIUM' ? ' [PREMIUM]' : ''}: ${ctx.bestPickGame.label} (${ctx.bestPickGame.numbers.join(', ')}) - ${ctx.bestPickGame.sourceName} (${ctx.bestPickGame.reason})
 
 [필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
 {
   "title": "제 ${ctx.episode}회 로또 번호 추천 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
-  "introNarration": "금요일 저녁 시청자의 기대감을 끌어올리는 오프닝 나레이션 (75자 이내)",
+  "introNarration": "PREMIUM 1종 + STANDARD 4종 추천 구성을 소개하며 금요일 저녁 시청자의 기대감을 끌어올리는 오프닝 나레이션 (75자 이내)",
   "introSubtitle": "오프닝 핵심 자막 (42자 이내)",
-  "bestPickNarration": "원픽 조합 선정 이유와 화면 캡처 및 일요일 결과 확인 유도 나레이션 (85자 이내)"
+  "bestPickNarration": "PREMIUM AI ONE-PICK 조합 선정 이유와 화면 캡처 및 일요일 결과 확인 유도 나레이션 (85자 이내)"
 }
 `.trim();
 
@@ -697,7 +770,7 @@ ${ctx.analyzedGames
           type: 'INTRO',
           narration: `제 ${ctx.episode}회 로또 1등 당첨번호는 ${ctx.winningNumbers.join(', ')}번, 보너스 볼은 ${ctx.bonusNumber}번입니다! 금요일에 핵또가 추천한 5조합은 과연 몇 개나 맞았을까요?`,
           subtitle: `제 ${ctx.episode}회 당첨번호: ${ctx.winningNumbers.join(' · ')} + ${ctx.bonusNumber}`,
-          minDurationMs: 5000,
+          minDurationMs: 1500,
           visualData: {
             phase: 'WINNING_NUMBERS',
             episode: ctx.episode,
@@ -714,7 +787,7 @@ ${ctx.analyzedGames
               : ''
           }`,
           subtitle: `홀짝 ${ctx.oddEvenRatio} · 총합 ${ctx.sumTotal} · 고저 ${ctx.highLowRatio} · AC값 ${ctx.acValue}`,
-          minDurationMs: 5200,
+          minDurationMs: 1500,
           visualData: {
             phase: 'STATS_ANALYSIS',
             oddEvenRatio: ctx.oddEvenRatio,
@@ -732,7 +805,7 @@ ${ctx.analyzedGames
           subtitle: topMatch
             ? `추천 5조합 대조: 최고 ${topMatch.label} (${topMatch.matchCount}개 적중 / 근접수 ${topMatch.nearMissNumbers.length}개)`
             : `금요일 추천 5조합 vs 실제 당첨번호 정밀 대조 (누적 ${totalMatchedBalls}볼 적중)`,
-          minDurationMs: 6000,
+          minDurationMs: 1500,
           visualData: {
             phase: 'RECOMMEND_REVIEW',
             gameComparisons: ctx.gameComparisons,
@@ -743,10 +816,10 @@ ${ctx.analyzedGames
           id: 'scene-outro',
           type: 'OUTRO',
           narration:
-            '데이터로 분석하는 스마트한 로또, 지금 검색창에 hactto.com 을 입력하세요!',
+            '데이터로 분석하는 스마트한 로또, 지금 검색창에 핵또를 입력하세요!',
           subtitle:
             '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
-          minDurationMs: 5000,
+          minDurationMs: 3500,
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',

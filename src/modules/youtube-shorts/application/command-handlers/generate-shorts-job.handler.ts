@@ -11,15 +11,41 @@ import {
   SHORTS_FPS,
 } from '../../infrastructure/services/google-tts.service';
 import {
+  isTriviaShortsDayType,
   pickNextShortsTriviaByDay,
   TriviaShortsDayType,
 } from '../../domain/constants/lotto-trivia.constants';
 import { getAlgorithmDisplayInfo } from '../../../lottery-analysis/domain/constants/algorithm-display-names';
+import { PremiumCommand } from '../../../lottery-analysis/domain/services/executor/commands/premium-command';
+import { SeededRandom } from '../../../lottery-analysis/domain/strategies/premium/core/seeded-random';
 import { prisma } from '../../../../libs/prisma';
 import {
   ShortsDayType,
   ShortsJobStatus,
 } from '../../../../generated/prisma/client';
+
+export const PREMIUM_ALGORITHM_TYPES = [
+  'MUTUAL_INFORMATION_PREMIUM',
+  'BAYESIAN_PREMIUM',
+  'GRAPH_NETWORK_PREMIUM',
+  'SPECTRAL_PREMIUM',
+  'EVOLUTIONARY_PREMIUM',
+  'MCMC_PREMIUM',
+  'ENSEMBLE_PREMIUM',
+] as const;
+
+export type PremiumAlgorithmType = (typeof PREMIUM_ALGORITHM_TYPES)[number];
+
+export function pickRandomPremiumAlgorithm(
+  types: readonly PremiumAlgorithmType[] = PREMIUM_ALGORITHM_TYPES,
+  randomFn: () => number = Math.random,
+): PremiumAlgorithmType {
+  const rawIdx = Math.floor(randomFn() * types.length);
+  const clampedIdx = Math.max(0, Math.min(rawIdx, types.length - 1));
+  return types[clampedIdx];
+}
+
+const PREMIUM_EXECUTION_TIMEOUT_MS = 5000;
 
 @CommandHandler(GenerateShortsJobCommand)
 export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJobCommand> {
@@ -65,10 +91,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       }
     }
 
-    if (
-      command.dayType === ShortsDayType.TUE_TRIVIA ||
-      command.dayType === ShortsDayType.THU_TRIVIA
-    ) {
+    if (isTriviaShortsDayType(command.dayType)) {
       return await this.generateTriviaShortsJob(targetEpisode, command.dayType);
     }
     if (command.dayType === ShortsDayType.FRI_RECOMMEND) {
@@ -84,10 +107,9 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     episode: number,
     dayType: TriviaShortsDayType,
   ) {
-    // 가드레일 1: FAILED 상태를 제외한 유효 출제 이력을 조회하여 교차 테마 및 triviaCycle(다회차 순회) 계산
+    // 가드레일 1: FAILED 상태를 제외한 전체 요일 공용 유효 출제 이력을 조회하여 전역 triviaId 중복 방지 및 triviaCycle 계산
     const usedJobs = await prisma.youtubeShortsJob.findMany({
       where: {
-        dayType,
         status: { not: ShortsJobStatus.FAILED },
         triviaId: { not: null },
       },
@@ -191,11 +213,14 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       recentColdNumbers,
     );
 
-    const best = [...recommendedGames].sort((a, b) => {
-      const sumA = a.numbers.reduce((x, y) => x + y, 0);
-      const sumB = b.numbers.reduce((x, y) => x + y, 0);
-      return Math.abs(sumA - 135) - Math.abs(sumB - 135);
-    })[0];
+    const premiumBest = recommendedGames.find((g) => g.tier === 'PREMIUM');
+    const best =
+      premiumBest ||
+      [...recommendedGames].sort((a, b) => {
+        const sumA = a.numbers.reduce((x, y) => x + y, 0);
+        const sumB = b.numbers.reduce((x, y) => x + y, 0);
+        return Math.abs(sumA - 135) - Math.abs(sumB - 135);
+      })[0];
 
     const bestSum = best.numbers.reduce((a, b) => a + b, 0);
     const bestOdd = best.numbers.filter((n) => n % 2 !== 0).length;
@@ -203,7 +228,11 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       label: best.label,
       numbers: best.numbers,
       sourceName: best.sourceName,
-      reason: `[${best.sourceName}] 기반 총합 ${bestSum}·홀짝 ${bestOdd}:${6 - bestOdd} 황금 밸런스 조합`,
+      tier: best.tier,
+      reason:
+        best.tier === 'PREMIUM'
+          ? `[PREMIUM · ${best.sourceName}] AI ONE-PICK 조합 (총합 ${bestSum}·홀짝 ${bestOdd}:${6 - bestOdd})`
+          : `[${best.sourceName}] 기반 총합 ${bestSum}·홀짝 ${bestOdd}:${6 - bestOdd} 황금 밸런스 조합`,
     };
 
     const script = await this.geminiService.generateFridayRecommendShorts({
@@ -492,6 +521,32 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     return { recentHotNumbers, recentColdNumbers };
   }
 
+  private parsePredictionNumbers(rawNumbers: string): number[] | null {
+    try {
+      const parsed = JSON.parse(rawNumbers);
+      const nums: number[] = Array.isArray(parsed)
+        ? parsed.map(Number)
+        : [
+            parsed['1st'] ?? 0,
+            parsed['2nd'] ?? 0,
+            parsed['3rd'] ?? 0,
+            parsed['4th'] ?? 0,
+            parsed['5th'] ?? 0,
+            parsed['6th'] ?? 0,
+          ].map(Number);
+
+      const uniqueValid = Array.from(
+        new Set(nums.filter((n) => Number.isInteger(n) && n >= 1 && n <= 45)),
+      );
+      if (uniqueValid.length === 6) {
+        return uniqueValid.sort((a, b) => a - b);
+      }
+    } catch {
+      // skip invalid JSON
+    }
+    return null;
+  }
+
   private async resolveRecommendedFiveGames(
     targetEpisode: number,
     prevRound: number,
@@ -502,47 +557,162 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
   ): Promise<AnalyzedGameInfo[]> {
     const analyzed: AnalyzedGameInfo[] = [];
 
+    // Slot 0 (게임 A): PREMIUM 1종 랜덤 선정 (DB 조회 우선 → 미존재 시 on-the-fly 5초 타임아웃 가드 실행)
+    try {
+      const premiumPredictions = await prisma.prediction.findMany({
+        where: {
+          episode: targetEpisode,
+          algorithmType: { in: [...PREMIUM_ALGORITHM_TYPES] },
+        },
+        include: { algorithm: true },
+        orderBy: { id: 'desc' },
+      });
+
+      const validPremiumPreds = premiumPredictions
+        .map((prediction) => ({
+          prediction,
+          numbers: this.parsePredictionNumbers(prediction.numbers),
+        }))
+        .filter(
+          (
+            item,
+          ): item is {
+            prediction: (typeof premiumPredictions)[number];
+            numbers: number[];
+          } => item.numbers !== null,
+        );
+
+      if (validPremiumPreds.length > 0) {
+        const chosenIdx = Math.floor(Math.random() * validPremiumPreds.length);
+        const chosen = validPremiumPreds[chosenIdx];
+        const algoInfo = getAlgorithmDisplayInfo(
+          chosen.prediction.algorithmType,
+        );
+        analyzed.push({
+          label: '게임 A',
+          numbers: chosen.numbers,
+          matchWithPrevious: chosen.numbers.filter((n) =>
+            prevSixBalls.includes(n),
+          ).length,
+          sourceType: 'ALGORITHM',
+          sourceName: chosen.prediction.algorithm?.name || algoInfo.name,
+          description:
+            chosen.prediction.algorithm?.description || algoInfo.description,
+          tier: 'PREMIUM',
+        });
+      } else {
+        const selectedType = pickRandomPremiumAlgorithm();
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const drawnWinnings = await prisma.winningNumber.findMany({
+            where: { isDrawn: true },
+            orderBy: { episode: 'asc' },
+          });
+          const historicalDraws: number[][] = drawnWinnings.map((w) => [
+            w.lt1WnNo,
+            w.lt2WnNo,
+            w.lt3WnNo,
+            w.lt4WnNo,
+            w.lt5WnNo,
+            w.lt6WnNo,
+          ]);
+
+          const command = new PremiumCommand(selectedType, historicalDraws, {
+            rng: new SeededRandom(targetEpisode * 997 + Date.now()),
+          });
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(
+              () =>
+                reject(
+                  new Error(
+                    `PremiumCommand(${selectedType}) timed out after ${PREMIUM_EXECUTION_TIMEOUT_MS}ms`,
+                  ),
+                ),
+              PREMIUM_EXECUTION_TIMEOUT_MS,
+            );
+          });
+
+          const rawNums = await Promise.race([
+            command.execute(),
+            timeoutPromise,
+          ]);
+
+          const validNums = Array.isArray(rawNums)
+            ? Array.from(
+                new Set(
+                  rawNums
+                    .map(Number)
+                    .filter((n) => Number.isInteger(n) && n >= 1 && n <= 45),
+                ),
+              ).sort((a, b) => a - b)
+            : [];
+
+          if (validNums.length === 6) {
+            const algoInfo = getAlgorithmDisplayInfo(selectedType);
+            analyzed.push({
+              label: '게임 A',
+              numbers: validNums,
+              matchWithPrevious: validNums.filter((n) =>
+                prevSixBalls.includes(n),
+              ).length,
+              sourceType: 'ALGORITHM',
+              sourceName: algoInfo.name,
+              description: algoInfo.description,
+              tier: 'PREMIUM',
+            });
+          } else {
+            this.logger.warn(
+              `PremiumCommand(${selectedType}) returned invalid numbers; falling back to STANDARD.`,
+            );
+          }
+        } catch (err: any) {
+          this.logger.warn(
+            `On-the-fly PremiumCommand(${selectedType}) failed or timed out: ${err?.message || err}. Falling back to STANDARD.`,
+          );
+        } finally {
+          if (timeoutId) clearTimeout(timeoutId);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Failed to resolve PREMIUM slot for episode ${targetEpisode}: ${err?.message || err}. Falling back to STANDARD.`,
+      );
+    }
+
+    // Slots 1~4 (게임 B~E, 또는 PREMIUM 실패 시 최대 5개): STANDARD 알고리즘
     try {
       const predictions = await prisma.prediction.findMany({
         where: { episode: targetEpisode },
         include: { algorithm: true },
-        take: 10,
+        take: 20,
         orderBy: { id: 'desc' },
       });
 
       const seenAlgo = new Set<string>();
       for (const p of predictions) {
+        if (
+          p.algorithm?.tier === 'PREMIUM' ||
+          p.algorithmType.endsWith('_PREMIUM')
+        ) {
+          continue;
+        }
         if (seenAlgo.has(p.algorithmType)) continue;
-        try {
-          const parsed = JSON.parse(p.numbers);
-          const nums: number[] = Array.isArray(parsed)
-            ? parsed.map(Number)
-            : [
-                parsed['1st'] ?? 0,
-                parsed['2nd'] ?? 0,
-                parsed['3rd'] ?? 0,
-                parsed['4th'] ?? 0,
-                parsed['5th'] ?? 0,
-                parsed['6th'] ?? 0,
-              ].map(Number);
 
-          if (nums.length === 6 && !nums.includes(0)) {
-            seenAlgo.add(p.algorithmType);
-            const sorted = nums.sort((a, b) => a - b);
-            const algoInfo = getAlgorithmDisplayInfo(p.algorithmType);
-            analyzed.push({
-              label: `게임 ${String.fromCharCode(65 + analyzed.length)}`,
-              numbers: sorted,
-              matchWithPrevious: sorted.filter((n) => prevSixBalls.includes(n))
-                .length,
-              sourceType: 'ALGORITHM',
-              sourceName: p.algorithm?.name || algoInfo.name,
-              description: p.algorithm?.description || algoInfo.description,
-            });
-            if (analyzed.length >= 5) break;
-          }
-        } catch {
-          // skip invalid JSON
+        const sorted = this.parsePredictionNumbers(p.numbers);
+        if (sorted) {
+          seenAlgo.add(p.algorithmType);
+          const algoInfo = getAlgorithmDisplayInfo(p.algorithmType);
+          analyzed.push({
+            label: `게임 ${String.fromCharCode(65 + analyzed.length)}`,
+            numbers: sorted,
+            matchWithPrevious: sorted.filter((n) => prevSixBalls.includes(n))
+              .length,
+            sourceType: 'ALGORITHM',
+            sourceName: p.algorithm?.name || algoInfo.name,
+            description: p.algorithm?.description || algoInfo.description,
+            tier: 'STANDARD',
+          });
+          if (analyzed.length >= 5) break;
         }
       }
     } catch {
@@ -625,10 +795,14 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
         sourceType: tpl.sourceType,
         sourceName: tpl.sourceName,
         description: tpl.description,
+        tier: 'STANDARD',
       });
     }
 
-    return analyzed;
+    return analyzed.slice(0, 5).map((item, idx) => ({
+      ...item,
+      label: `게임 ${String.fromCharCode(65 + idx)}`,
+    }));
   }
 
   private computeDefaultUploadTime(dayType: ShortsDayType): Date {

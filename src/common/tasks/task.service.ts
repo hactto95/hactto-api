@@ -507,13 +507,30 @@ export class TaskService {
     }
   }
 
+  @Cron(HacttoCronExpression.MONDAY_AT_9AM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateMondayTriviaShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Monday 09:00 AM Lotto Trivia Shorts (국내 로또 퀴즈) generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.MON_TRIVIA),
+      );
+    } catch (error) {
+      this.logger.error('Failed to generate Monday Trivia Shorts:', error);
+    }
+  }
+
   @Cron(HacttoCronExpression.TUESDAY_AT_9AM, {
     timeZone: 'Asia/Seoul',
   })
   async generateTuesdayTriviaShorts() {
     if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
     this.logger.debug(
-      '🎬 Triggering Tuesday 09:00 AM Lotto Trivia Shorts (Korea/World Lotto) generation...',
+      '🎬 Triggering Tuesday 09:00 AM Lotto Trivia Shorts (수학·숫자 퀴즈) generation...',
     );
     try {
       await this.commandBus.execute(
@@ -524,13 +541,30 @@ export class TaskService {
     }
   }
 
+  @Cron(HacttoCronExpression.WEDNESDAY_AT_9AM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateWednesdayTriviaShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Wednesday 09:00 AM Lotto Trivia Shorts (해외·세계 로또 퀴즈) generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.WED_TRIVIA),
+      );
+    } catch (error) {
+      this.logger.error('Failed to generate Wednesday Trivia Shorts:', error);
+    }
+  }
+
   @Cron(HacttoCronExpression.THURSDAY_AT_9AM, {
     timeZone: 'Asia/Seoul',
   })
   async generateThursdayTriviaShorts() {
     if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
     this.logger.debug(
-      '🎬 Triggering Thursday 09:00 AM Lotto Science/Math Trivia Shorts generation...',
+      '🎬 Triggering Thursday 09:00 AM Lotto Trivia Shorts (과학·확률 퀴즈) generation...',
     );
     try {
       await this.commandBus.execute(
