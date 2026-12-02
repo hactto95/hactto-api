@@ -191,14 +191,14 @@ describe('GeminiService', () => {
       }
 
       expect(outroScene).toBeDefined();
-      expect(outroScene?.minDurationMs).toBe(3500);
+      expect(outroScene?.minDurationMs).toBe(2000);
       expect(outroScene?.narration).toContain('핵또');
       expect(outroScene?.narration).not.toContain('hactto.com');
       expect(outroScene?.subtitle).toContain('hactto.com');
       expect(outroScene?.visualData?.domain).toBe('hactto.com');
     };
 
-    it('generateTuesdayTriviaShorts uses 1500ms non-OUTRO minDurationMs, 3000ms question hold, and 3500ms OUTRO with 핵또 narration', async () => {
+    it('generateTuesdayTriviaShorts uses 1500ms non-OUTRO minDurationMs, 3000ms question hold, and 2000ms OUTRO with 핵또 narration', async () => {
       const result = await service.generateTuesdayTriviaShorts({
         episode: 1150,
         dayType: 'TUE_TRIVIA',
@@ -220,7 +220,7 @@ describe('GeminiService', () => {
       expect(questionScene?.postSpeechHoldMs).toBe(3000);
     });
 
-    it('generateFridayRecommendShorts uses 1500ms non-OUTRO minDurationMs and 3500ms OUTRO with 핵또 narration', async () => {
+    it('generateFridayRecommendShorts uses 1500ms non-OUTRO minDurationMs and 2000ms OUTRO with 핵또 narration', async () => {
       const result = await service.generateFridayRecommendShorts({
         episode: 1151,
         prevRound: 1150,
@@ -257,7 +257,7 @@ describe('GeminiService', () => {
       assertShortsScenePacingAndOutro(result.scenes);
     });
 
-    it('generateSundayReviewShorts uses 1500ms non-OUTRO minDurationMs and 3500ms OUTRO with 핵또 narration', async () => {
+    it('generateSundayReviewShorts uses 1500ms non-OUTRO minDurationMs and 2000ms OUTRO with 핵또 narration', async () => {
       const result = await service.generateSundayReviewShorts({
         episode: 1151,
         winningNumbers: [3, 11, 18, 24, 33, 44],

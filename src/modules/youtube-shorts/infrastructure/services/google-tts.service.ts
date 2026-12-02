@@ -25,11 +25,10 @@ export interface SynthesizedShortsAudioResult {
   totalDurationMs: number;
 }
 
-export const HACTTO_OUTRO_NARRATION =
-  '데이터로 분석하는 스마트한 로또, 지금 검색창에 핵또를 입력하세요!';
+export const HACTTO_OUTRO_NARRATION = '핵또닷컴에서 무료로 확인하세요!';
 export const HACTTO_OUTRO_SUBTITLE =
-  '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!';
-export const HACTTO_OUTRO_FRAMES = 105; // 3.5 seconds @ 30fps minimum
+  '무료 AI 로또 분석 · 지금 hactto.com 검색!';
+export const HACTTO_OUTRO_FRAMES = 60; // 2.0 seconds @ 30fps minimum
 export const SCENE_GAP_BUFFER_MS = 500;
 export const SHORTS_FPS = 30;
 
@@ -68,7 +67,7 @@ export class GoogleTtsService {
    * 씬(Scene) 단위 Google Cloud TTS 음성 합성 및 프레임 타임라인 산출
    * - 가드레일 1: 각 씬별 MP3 발화 길이를 개별 산출하여 <Sequence from={startFrame} durationInFrames={durationInFrames}>에 정확히 바인딩
    * - 가드레일 2: 화요일 퀴즈 인트로(tue-intro / phase === 'QUESTION')는 나레이션 종료 직후 정확히 3,000ms(90프레임 @ 30fps)의 카운트다운 홀드 구간을 추가
-   * - 마지막 5초(150 프레임)는 항상 HACTTO 고정 홍보 아웃트로로 보장
+   * - 마지막 2초(60 프레임)는 항상 HACTTO 고정 홍보 아웃트로로 보장
    */
   async synthesizeScenes(
     inputScenes: ShortsSceneInput[],
@@ -85,7 +84,7 @@ export class GoogleTtsService {
         type: 'OUTRO',
         narration: HACTTO_OUTRO_NARRATION,
         subtitle: HACTTO_OUTRO_SUBTITLE,
-        minDurationMs: 3500,
+        minDurationMs: 2000,
       });
     }
 
@@ -166,7 +165,7 @@ export class GoogleTtsService {
 
     const minMs =
       scene.type === 'OUTRO'
-        ? Math.max(scene.minDurationMs || 3500, 3500)
+        ? Math.max(scene.minDurationMs || 2000, 2000)
         : Math.max(scene.minDurationMs || 1500, 1500);
 
     const speechDurationFrames = Math.ceil(

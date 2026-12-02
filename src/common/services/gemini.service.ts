@@ -3,6 +3,10 @@ import {
   sanitizeTriviaNarrationForTts,
   TriviaShortsDayType,
 } from '../../modules/youtube-shorts/domain/constants/lotto-trivia.constants';
+import {
+  HACTTO_OUTRO_NARRATION,
+  HACTTO_OUTRO_SUBTITLE,
+} from '../../modules/youtube-shorts/infrastructure/services/google-tts.service';
 
 export interface AnalyzedGameInfo {
   label: string;
@@ -108,6 +112,11 @@ export interface SundayReviewShortsContext {
 
 export const SHORTS_LEGAL_DISCLAIMER =
   '[법적 고지 및 면책 조항] 본 영상과 채널에서 제공하는 모든 로또 번호 추천 및 통계 분석은 과거 공공 데이터를 바탕으로 한 단순 참고·엔터테인먼트용 콘텐츠이며, 실제 동행복권 추첨 및 당첨 결과와는 전혀 관계가 없습니다. 로또 추첨은 매 회차 완전한 독립 확률 시행으로 당첨을 보장하지 않으며, 구매 및 선택에 따른 어떠한 금전적·법적 책임도 지지 않습니다.';
+
+export const SHORTS_RETENTION_HOOK_RULES = `[시청 유지율(Retention) 절대 규칙 — 0~2초 이탈 방지]
+- 첫 번째 씬(INTRO)에서 "안녕하세요", "핵또입니다", "반갑습니다" 같은 인사말·자기소개는 절대 금지합니다.
+- 첫 문장은 반드시 15자 이내의 호기심 유발 질문 또는 강렬한 숫자 대비 훅으로 시작해 0.1초 안에 시선을 고정하세요.
+- 각 BODY 씬 나레이션은 최대 2문장(35자 이내)으로 군더더기 없이 속도감 있게 작성하세요.`;
 
 @Injectable()
 export class GeminiService {
@@ -475,11 +484,9 @@ ${ctx.analyzedGames
         {
           id: 'scene-outro',
           type: 'OUTRO',
-          narration:
-            '데이터로 분석하는 스마트한 로또, 지금 검색창에 핵또를 입력하세요!',
-          subtitle:
-            '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
-          minDurationMs: 3500,
+          narration: HACTTO_OUTRO_NARRATION,
+          subtitle: HACTTO_OUTRO_SUBTITLE,
+          minDurationMs: 2000,
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',
@@ -492,6 +499,8 @@ ${ctx.analyzedGames
 당신은 유튜브 숏츠 조회수 100만을 만드는 핵또(Hactto) 공식 AI 크리에이터입니다.
 아래 [상식 퀴즈 데이터]를 바탕으로 30~40초 분량의 흥미진진한 ${dayThemePersona} 숏츠 대본을 JSON 형식으로만 응답하세요.
 주의: 나레이션 대본에는 절대 'ㅁㅁ'나 '□□' 같은 빈칸 기호를 그대로 넣지 말고 '몇' 또는 '무엇' 같은 자연스러운 의문사로 풀어서 작성하세요. 또한 화면 카운트다운과의 싱크를 위해 나레이션에 '3초 안에 맞춰보세요' 같은 특정 초(시간) 언급은 절대 넣지 말고 '정답은 잠시 후 공개됩니다!'로 마무리하세요.
+
+${SHORTS_RETENTION_HOOK_RULES}
 
 [상식 퀴즈 데이터]
 - 카테고리: ${ctx.trivia.categoryLabel} (난이도: ${ctx.trivia.difficulty})
@@ -640,11 +649,9 @@ ${ctx.analyzedGames
         {
           id: 'scene-outro',
           type: 'OUTRO',
-          narration:
-            '데이터로 분석하는 스마트한 로또, 지금 검색창에 핵또를 입력하세요!',
-          subtitle:
-            '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
-          minDurationMs: 3500,
+          narration: HACTTO_OUTRO_NARRATION,
+          subtitle: HACTTO_OUTRO_SUBTITLE,
+          minDurationMs: 2000,
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',
@@ -663,6 +670,8 @@ ${ctx.analyzedGames
 제 ${ctx.episode}회 로또 추첨을 앞둔 금요일 번호 추천 숏츠의 인트로와 원픽 마무리 멘트를 JSON으로 작성해 주세요.
 이번 주 추천 5조합은 최상위 플래그십 PREMIUM 알고리즘 1종(${premiumGame ? `${premiumGame.label} - ${premiumGame.sourceName}` : ctx.bestPickGame.sourceName})과 검증된 STANDARD 알고리즘 ${standardCount || 4}종으로 구성되어 있습니다.
 특히 PREMIUM 알고리즘 조합을 이번 주 핵심 AI ONE-PICK(원픽)으로 강조해 주세요.
+
+${SHORTS_RETENTION_HOOK_RULES}
 
 [데이터]
 - 대상 회차: 제 ${ctx.episode}회
@@ -815,11 +824,9 @@ ${ctx.analyzedGames
         {
           id: 'scene-outro',
           type: 'OUTRO',
-          narration:
-            '데이터로 분석하는 스마트한 로또, 지금 검색창에 핵또를 입력하세요!',
-          subtitle:
-            '데이터로 분석하는 스마트한 로또 · 지금 검색창에 hactto.com 검색!',
-          minDurationMs: 3500,
+          narration: HACTTO_OUTRO_NARRATION,
+          subtitle: HACTTO_OUTRO_SUBTITLE,
+          minDurationMs: 2000,
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',
@@ -831,6 +838,8 @@ ${ctx.analyzedGames
     const prompt = `
 당신은 핵또(Hactto) 공식 AI 로또 분석 크리에이터입니다.
 제 ${ctx.episode}회 실제 당첨번호 통계와 금요일 추천 5조합의 대조 결과를 요약하는 일요일 복기 숏츠 대본을 JSON으로 작성해 주세요.
+
+${SHORTS_RETENTION_HOOK_RULES}
 
 [데이터]
 - 제 ${ctx.episode}회 당첨번호: ${ctx.winningNumbers.join(', ')} + 보너스 ${ctx.bonusNumber}
