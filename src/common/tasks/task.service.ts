@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { CommandBus } from '@nestjs/cqrs';
 import { HacttoCronExpression } from './hactto-cron-expression.enum';
@@ -7,6 +7,7 @@ import { FetchWinningShopsCommand } from '../../modules/number/application/comma
 import { AnalyzeCommand } from '../../modules/lottery-analysis/application/commands/analyze.command';
 import { PublishAiWeeklyBriefingCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-weekly-briefing.command';
 import { GenerateShortsJobCommand } from '../../modules/youtube-shorts/application/commands/generate-shorts-job.command';
+import { KmaWeatherService } from '../../modules/youtube-shorts/infrastructure/services/kma-weather.service';
 import { ShortsDayType, ShortsJobStatus } from '../../generated/prisma/client';
 import { SystemStatusService } from '../utils/system-status/system-status.service';
 import {
@@ -38,6 +39,7 @@ export class TaskService {
     @Inject(PAYMENT_REPOSITORY_TOKEN)
     private readonly paymentRepository: IPaymentRepository,
     private readonly portoneClient: PortoneClient,
+    @Optional() private readonly kmaWeatherService?: KmaWeatherService,
   ) {}
 
   @Cron(HacttoCronExpression.SATURDAY_AT_9PM, {
@@ -595,6 +597,23 @@ export class TaskService {
     }
   }
 
+  @Cron(HacttoCronExpression.SATURDAY_AT_9_30AM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateSaturdayWeatherShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Saturday 09:30 AM Weather-Matched Lotto Shorts generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.SAT_WEATHER),
+      );
+    } catch (error) {
+      this.logger.error('Failed to generate Saturday Weather Shorts:', error);
+    }
+  }
+
   @Cron(HacttoCronExpression.SUNDAY_AT_9_30AM, {
     timeZone: 'Asia/Seoul',
   })
@@ -609,6 +628,39 @@ export class TaskService {
       );
     } catch (error) {
       this.logger.error('Failed to generate Sunday Review Shorts:', error);
+    }
+  }
+
+  @Cron(HacttoCronExpression.SUNDAY_AT_1PM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async syncLatestEpisodeWeather() {
+    if (!this.kmaWeatherService) {
+      this.logger.warn(
+        'KmaWeatherService is not available. Skipping latest episode weather sync.',
+      );
+      return;
+    }
+    this.logger.debug(
+      '🌤️ Triggering Sunday 01:00 PM ASOS weather sync for latest drawn episode...',
+    );
+    try {
+      const latestWinning = await prisma.winningNumber.findFirst({
+        where: { isDrawn: true },
+        orderBy: { episode: 'desc' },
+      });
+      if (!latestWinning) {
+        this.logger.warn(
+          'No drawn winning number found. Skipping episode weather sync.',
+        );
+        return;
+      }
+      await this.kmaWeatherService.syncEpisodeWeather(latestWinning.episode);
+      this.logger.log(
+        `Synced finalized ASOS weather for episode ${latestWinning.episode}.`,
+      );
+    } catch (error) {
+      this.logger.error('Failed to sync latest episode ASOS weather:', error);
     }
   }
 

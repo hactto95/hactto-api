@@ -18,6 +18,7 @@ model WinningNumber {
 
   winningNumberAnalysis WinningNumberAnalysis?
   winningShops          WinningShop[]
+  episodeWeather        EpisodeWeather?
 
   @@map("winning_number")
 }

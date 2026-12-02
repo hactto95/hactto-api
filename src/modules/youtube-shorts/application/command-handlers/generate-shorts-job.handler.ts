@@ -1,5 +1,5 @@
 import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
-import { Logger } from '@nestjs/common';
+import { BadRequestException, Logger, Optional } from '@nestjs/common';
 import { GenerateShortsJobCommand } from '../commands/generate-shorts-job.command';
 import {
   AnalyzedGameInfo,
@@ -10,6 +10,13 @@ import {
   GoogleTtsService,
   SHORTS_FPS,
 } from '../../infrastructure/services/google-tts.service';
+import { KmaWeatherService } from '../../infrastructure/services/kma-weather.service';
+import {
+  getWeatherConditionKoreanLabel,
+  pickBestSimilarEpisode,
+  WeatherConditionValue,
+  WeatherSkyCodeValue,
+} from '../../domain/services/weather-similarity.service';
 import {
   isTriviaShortsDayType,
   pickNextShortsTriviaByDay,
@@ -54,6 +61,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
   constructor(
     private readonly geminiService: GeminiService,
     private readonly googleTtsService: GoogleTtsService,
+    @Optional() private readonly kmaWeatherService?: KmaWeatherService,
   ) {}
 
   async execute(command: GenerateShortsJobCommand) {
@@ -96,6 +104,12 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     }
     if (command.dayType === ShortsDayType.FRI_RECOMMEND) {
       return await this.generateFridayRecommendJob(
+        targetEpisode,
+        latestDrawnEpisode,
+      );
+    }
+    if (command.dayType === ShortsDayType.SAT_WEATHER) {
+      return await this.generateSaturdayWeatherJob(
         targetEpisode,
         latestDrawnEpisode,
       );
@@ -296,6 +310,296 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
         description: script.description,
         tags: JSON.stringify(script.tags),
         recommendedGames: JSON.stringify(recommendedGames),
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
+  private async generateSaturdayWeatherJob(
+    targetEpisode: number,
+    latestDrawnEpisode: number,
+  ) {
+    if (!this.kmaWeatherService) {
+      throw new BadRequestException(
+        'KmaWeatherService가 초기화되지 않아 토요일 날씨 숏츠를 생성할 수 없습니다.',
+      );
+    }
+
+    // 1. Compute today's KST date (YYYYMMDD and YYYY-MM-DD)
+    const kstNow = new Date(Date.now() + 9 * 60 * 60 * 1000);
+    const kstYear = kstNow.getUTCFullYear();
+    const kstMonth = String(kstNow.getUTCMonth() + 1).padStart(2, '0');
+    const kstDay = String(kstNow.getUTCDate()).padStart(2, '0');
+    const todayYmd = `${kstYear}${kstMonth}${kstDay}`;
+    const todayDate = `${kstYear}-${kstMonth}-${kstDay}`;
+
+    // 2. Fetch today's Seoul weather from KMA
+    const todayWeather =
+      await this.kmaWeatherService.fetchTodaySaturdayWeather(todayYmd);
+
+    // 3. Load all historical episode weather records for drawn episodes
+    const rawEpisodeWeathers = await prisma.episodeWeather.findMany({
+      where: {
+        winningNumber: { isDrawn: true },
+      },
+      include: { winningNumber: true },
+    });
+
+    const candidates = rawEpisodeWeathers
+      .filter((row) => row.winningNumber?.isDrawn === true)
+      .map((row) => ({
+        episode: row.episode,
+        drawDate: row.drawDate,
+        avgTemp: row.avgTemp,
+        minTemp: row.minTemp,
+        maxTemp: row.maxTemp,
+        precipitation: row.precipitation,
+        avgHumidity: row.avgHumidity,
+        avgWindSpeed: row.avgWindSpeed,
+        skyCode: row.skyCode as WeatherSkyCodeValue,
+        condition: row.condition as WeatherConditionValue,
+        winningNumber: row.winningNumber,
+      }));
+
+    if (candidates.length === 0) {
+      throw new BadRequestException(
+        '과거 추첨일 날씨 데이터(episode_weather)가 비어 있습니다. 먼저 scripts/backfill-episode-weather.ts 백필을 실행해 주세요.',
+      );
+    }
+
+    // 4. Query recent 8 SAT_WEATHER jobs for 8-week cooldown deduplication
+    const recentSatJobs = await prisma.youtubeShortsJob.findMany({
+      where: {
+        dayType: ShortsDayType.SAT_WEATHER,
+        status: { not: ShortsJobStatus.FAILED },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 8,
+      select: { manifestJson: true },
+    });
+
+    const recentShownEpisodes: number[] = [];
+    for (const recentJob of recentSatJobs) {
+      try {
+        const parsed = JSON.parse(recentJob.manifestJson);
+        const matchedEp = Number(parsed?.weather?.matchedEpisode);
+        if (Number.isInteger(matchedEp) && matchedEp > 0) {
+          recentShownEpisodes.push(matchedEp);
+        }
+      } catch {
+        // skip malformed manifestJson
+      }
+    }
+
+    // 5. Pick best weather-similar historical episode respecting cooldown
+    const bestMatch = pickBestSimilarEpisode(
+      todayWeather,
+      candidates,
+      recentShownEpisodes,
+    );
+
+    if (!bestMatch) {
+      throw new BadRequestException(
+        '오늘 날씨와 비교할 역대 추첨일 날씨 후보를 찾지 못했습니다.',
+      );
+    }
+
+    const matchedWinning = bestMatch.matched.winningNumber;
+    const matchedWinningNumbers = [
+      matchedWinning.lt1WnNo,
+      matchedWinning.lt2WnNo,
+      matchedWinning.lt3WnNo,
+      matchedWinning.lt4WnNo,
+      matchedWinning.lt5WnNo,
+      matchedWinning.lt6WnNo,
+    ].sort((a, b) => a - b);
+    const matchedBonusNumber = matchedWinning.ltBnsWnNo;
+
+    // 6. Load Friday's AI ONE-PICK for targetEpisode (with fallback generation)
+    const fridayJob = await prisma.youtubeShortsJob.findFirst({
+      where: {
+        episode: targetEpisode,
+        dayType: ShortsDayType.FRI_RECOMMEND,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    let fridayOnePick: {
+      label: string;
+      sourceName: string;
+      numbers: number[];
+      tier?: 'PREMIUM' | 'STANDARD';
+    } | null = null;
+
+    if (fridayJob?.manifestJson) {
+      try {
+        const parsedManifest = JSON.parse(fridayJob.manifestJson);
+        const bestPick = parsedManifest?.recommendation?.bestPickGame;
+        if (
+          bestPick &&
+          Array.isArray(bestPick.numbers) &&
+          bestPick.numbers.length === 6
+        ) {
+          fridayOnePick = {
+            label: bestPick.label || '게임 E',
+            sourceName: bestPick.sourceName || 'AI ONE-PICK',
+            numbers: [...bestPick.numbers].map(Number).sort((a, b) => a - b),
+            ...(bestPick.tier ? { tier: bestPick.tier } : {}),
+          };
+        } else if (
+          Array.isArray(parsedManifest?.recommendation?.recommendedGames) &&
+          parsedManifest.recommendation.recommendedGames.length > 0
+        ) {
+          const lastGame =
+            parsedManifest.recommendation.recommendedGames[
+              parsedManifest.recommendation.recommendedGames.length - 1
+            ];
+          if (
+            Array.isArray(lastGame?.numbers) &&
+            lastGame.numbers.length === 6
+          ) {
+            fridayOnePick = {
+              label: lastGame.label || '게임 E',
+              sourceName: lastGame.sourceName || 'AI ONE-PICK',
+              numbers: [...lastGame.numbers].map(Number).sort((a, b) => a - b),
+              ...(lastGame.tier ? { tier: lastGame.tier } : {}),
+            };
+          }
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    if (!fridayOnePick && fridayJob?.recommendedGames) {
+      try {
+        const games: AnalyzedGameInfo[] = JSON.parse(
+          fridayJob.recommendedGames,
+        );
+        const lastGame = games[games.length - 1];
+        if (
+          lastGame &&
+          Array.isArray(lastGame.numbers) &&
+          lastGame.numbers.length === 6
+        ) {
+          fridayOnePick = {
+            label: lastGame.label || '게임 E',
+            sourceName: lastGame.sourceName || 'AI ONE-PICK',
+            numbers: [...lastGame.numbers].map(Number).sort((a, b) => a - b),
+            ...(lastGame.tier ? { tier: lastGame.tier } : {}),
+          };
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    if (!fridayOnePick) {
+      const prevWinning = await prisma.winningNumber.findUnique({
+        where: { episode: latestDrawnEpisode },
+      });
+      const prevSixBalls = prevWinning
+        ? [
+            prevWinning.lt1WnNo,
+            prevWinning.lt2WnNo,
+            prevWinning.lt3WnNo,
+            prevWinning.lt4WnNo,
+            prevWinning.lt5WnNo,
+            prevWinning.lt6WnNo,
+          ].sort((a, b) => a - b)
+        : [3, 11, 19, 25, 34, 42];
+      const prevBonusBall = prevWinning?.ltBnsWnNo || 7;
+      const { recentHotNumbers, recentColdNumbers } =
+        await this.computeRecentHotCold(latestDrawnEpisode);
+
+      const generatedGames = await this.resolveRecommendedFiveGames(
+        targetEpisode,
+        latestDrawnEpisode,
+        prevSixBalls,
+        prevBonusBall,
+        recentHotNumbers,
+        recentColdNumbers,
+      );
+      const slot5 = generatedGames[generatedGames.length - 1];
+      fridayOnePick = {
+        label: slot5.label,
+        sourceName: slot5.sourceName,
+        numbers: [...slot5.numbers].sort((a, b) => a - b),
+        ...(slot5.tier ? { tier: slot5.tier } : {}),
+      };
+    }
+
+    // 7. Compute overlapping numbers sorted ascending
+    const overlappingNumbers = matchedWinningNumbers
+      .filter((n) => fridayOnePick!.numbers.includes(n))
+      .sort((a, b) => a - b);
+
+    // 8. Build exact ShortsWeatherPayload matching client contract
+    const weatherPayload = {
+      episode: targetEpisode,
+      todayDate: todayWeather.drawDate || todayDate,
+      todayWeather: {
+        minTemp: todayWeather.minTemp,
+        maxTemp: todayWeather.maxTemp,
+        avgHumidity: todayWeather.avgHumidity,
+        conditionLabel: getWeatherConditionKoreanLabel(todayWeather.condition),
+        skyCode: todayWeather.skyCode,
+      },
+      matchedEpisode: bestMatch.matched.episode,
+      matchedDate: bestMatch.matched.drawDate,
+      matchedWeather: {
+        minTemp: bestMatch.matched.minTemp,
+        maxTemp: bestMatch.matched.maxTemp,
+        avgHumidity: bestMatch.matched.avgHumidity,
+        conditionLabel: getWeatherConditionKoreanLabel(
+          bestMatch.matched.condition,
+        ),
+      },
+      similarityPercent: bestMatch.similarityPercent,
+      matchedWinningNumbers,
+      matchedBonusNumber,
+      fridayOnePick,
+      overlappingNumbers,
+    };
+
+    // 9. Generate Gemini script and synthesize TTS
+    const script =
+      await this.geminiService.generateSaturdayWeatherShorts(weatherPayload);
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.SAT_WEATHER,
+      episode: targetEpisode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      weather: weatherPayload,
+      scenes: ttsResult.scenes,
+    };
+
+    // 10. Save job scheduled at 12:00 KST
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.SAT_WEATHER,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode: targetEpisode,
+        dayType: ShortsDayType.SAT_WEATHER,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description: script.description,
+        tags: JSON.stringify(script.tags),
         manifestJson: JSON.stringify(manifest),
         totalFrames: ttsResult.totalFrames,
         scheduledUploadAt,
@@ -828,7 +1132,10 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
   private computeDefaultUploadTime(dayType: ShortsDayType): Date {
     const now = new Date();
     const target = new Date(now);
-    if (dayType === ShortsDayType.SUN_REVIEW) {
+    if (
+      dayType === ShortsDayType.SUN_REVIEW ||
+      dayType === ShortsDayType.SAT_WEATHER
+    ) {
       target.setHours(12, 0, 0, 0);
     } else {
       target.setHours(18, 0, 0, 0);

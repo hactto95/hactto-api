@@ -1,0 +1,41 @@
+enum WeatherSkyCode {
+  CLEAR
+  PARTLY_CLOUDY
+  OVERCAST
+}
+
+enum WeatherConditionType {
+  CLEAR
+  CLOUDY
+  RAIN
+  SNOW
+}
+
+/**
+ * 로또 회차별 추첨일 기상 관측 데이터 (서울 108 지점 기준, ASOS 일자료)
+ */
+model EpisodeWeather {
+  episode       Int                  @id // WinningNumber.episode 1:1
+  drawDate      String               @map("draw_date") @db.VarChar(10) // YYYY-MM-DD
+  stationId     String               @default("108") @map("station_id") @db.VarChar(10)
+
+  avgTemp       Float                @map("avg_temp")        // 평균기온 (°C)
+  minTemp       Float                @map("min_temp")        // 최저기온 (°C)
+  maxTemp       Float                @map("max_temp")        // 최고기온 (°C)
+  precipitation Float                @default(0)             // 일강수량 (mm)
+  avgHumidity   Float                @map("avg_humidity")    // 평균 상대습도 (%)
+  avgWindSpeed  Float                @map("avg_wind_speed")  // 평균 풍속 (m/s)
+  avgCloudCover Float?               @map("avg_cloud_cover") // 평균 전운량 (0~10)
+  skyCode       WeatherSkyCode       @map("sky_code")        // 정규화 하늘상태
+  condition     WeatherConditionType                         // 요약 날씨 (맑음/흐림/비/눈)
+  phenomena     String?              @db.Text                // ASOS iscs 일기현상 원문
+
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+
+  winningNumber WinningNumber        @relation(fields: [episode], references: [episode], onDelete: Cascade)
+
+  @@index([drawDate])
+  @@index([condition, avgTemp])
+  @@map("episode_weather")
+}
