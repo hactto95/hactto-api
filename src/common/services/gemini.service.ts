@@ -110,6 +110,36 @@ export interface SundayReviewShortsContext {
   gameComparisons: ShortsGameMatchComparison[];
 }
 
+export interface SaturdayWeatherShortsContext {
+  episode: number;
+  todayDate: string;
+  todayWeather: {
+    minTemp: number;
+    maxTemp: number;
+    avgHumidity: number;
+    conditionLabel: string;
+    skyCode: 'CLEAR' | 'PARTLY_CLOUDY' | 'OVERCAST';
+  };
+  matchedEpisode: number;
+  matchedDate: string;
+  matchedWeather: {
+    minTemp: number;
+    maxTemp: number;
+    avgHumidity: number;
+    conditionLabel: string;
+  };
+  similarityPercent: number;
+  matchedWinningNumbers: number[];
+  matchedBonusNumber: number;
+  fridayOnePick: {
+    label: string;
+    sourceName: string;
+    numbers: number[];
+    tier?: 'PREMIUM' | 'STANDARD';
+  };
+  overlappingNumbers: number[];
+}
+
 export const SHORTS_LEGAL_DISCLAIMER =
   '[법적 고지 및 면책 조항] 본 영상과 채널에서 제공하는 모든 로또 번호 추천 및 통계 분석은 과거 공공 데이터를 바탕으로 한 단순 참고·엔터테인먼트용 콘텐츠이며, 실제 동행복권 추첨 및 당첨 결과와는 전혀 관계가 없습니다. 로또 추첨은 매 회차 완전한 독립 확률 시행으로 당첨을 보장하지 않으며, 구매 및 선택에 따른 어떠한 금전적·법적 책임도 지지 않습니다.';
 
@@ -871,6 +901,175 @@ ${SHORTS_RETENTION_HOOK_RULES}
     } catch (err: any) {
       this.logger.warn(
         `Sunday review shorts Gemini enhancement skipped, using structured fallback: ${err?.message || err}`,
+      );
+    }
+
+    return fallback;
+  }
+
+  /**
+   * 토요일(SAT_WEATHER): 오늘 서울 날씨와 유사한 역대 추첨일 당첨번호 vs 금요일 AI 원픽 비교 숏츠 대본 생성
+   */
+  async generateSaturdayWeatherShorts(
+    ctx: SaturdayWeatherShortsContext,
+  ): Promise<ShortsScriptGenerationResult> {
+    const similarityText = ctx.similarityPercent.toFixed(1);
+    const hasOverlaps = ctx.overlappingNumbers.length > 0;
+
+    const versusNarration = hasOverlaps
+      ? `금요일 핵또 AI 원픽 ${ctx.fridayOnePick.label}과 겹치는 번호는 ${ctx.overlappingNumbers.join(', ')}번! 날씨 번호와 AI 원픽 중 어느 쪽이 끌리시나요? 댓글로 남겨주세요!`
+      : `금요일 핵또 AI 원픽 ${ctx.fridayOnePick.label}은 ${ctx.fridayOnePick.numbers.join(', ')}번! 날씨 당첨번호와 AI 원픽 중 여러분의 선택을 댓글로 남겨주세요!`;
+
+    const versusSubtitle = hasOverlaps
+      ? `공통 교집합: ${ctx.overlappingNumbers.join(' · ')}번 — 날씨 번호 VS AI 원픽!`
+      : `날씨 당첨번호 VS AI 원픽 (${ctx.fridayOnePick.label}) — 여러분의 선택은?`;
+
+    const fallback: ShortsScriptGenerationResult = {
+      title: `오늘 서울 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회) 당첨번호 공개! #Shorts`,
+      description: [
+        `제 ${ctx.episode}회 토요일 로또 특집! 오늘 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회, ${ctx.matchedDate})`,
+        `- 오늘 서울 (${ctx.todayDate}): ${ctx.todayWeather.conditionLabel} · 최저 ${ctx.todayWeather.minTemp.toFixed(1)}°C / 최고 ${ctx.todayWeather.maxTemp.toFixed(1)}°C · 습도 ${Math.round(ctx.todayWeather.avgHumidity)}%`,
+        `- 제 ${ctx.matchedEpisode}회 (${ctx.matchedDate}): ${ctx.matchedWeather.conditionLabel} · 최저 ${ctx.matchedWeather.minTemp.toFixed(1)}°C / 최고 ${ctx.matchedWeather.maxTemp.toFixed(1)}°C · 습도 ${Math.round(ctx.matchedWeather.avgHumidity)}%`,
+        `- 제 ${ctx.matchedEpisode}회 실제 1등 번호: ${ctx.matchedWinningNumbers.join(', ')} + 보너스 ${ctx.matchedBonusNumber}`,
+        `- 금요일 핵또 AI 원픽 (${ctx.fridayOnePick.label} · ${ctx.fridayOnePick.sourceName}): ${ctx.fridayOnePick.numbers.join(', ')}`,
+        ...(hasOverlaps
+          ? [`- 공통 교집합 번호: ${ctx.overlappingNumbers.join(', ')}`]
+          : []),
+        '',
+        '무료 AI 로또 통계 분석과 나만의 번호 생성은 핵또(Hactto)에서: https://hactto.com',
+        '',
+        SHORTS_LEGAL_DISCLAIMER,
+        '',
+        `#로또${ctx.episode}회 #로또날씨 #오늘날씨로또 #핵또 #hactto #로또예상번호 #Shorts`,
+      ].join('\n'),
+      tags: [
+        `로또${ctx.episode}회`,
+        '로또날씨',
+        '오늘날씨로또',
+        '로또번호추천',
+        '핵또',
+        'hactto',
+        'Shorts',
+      ],
+      scenes: [
+        {
+          id: 'sat-hook',
+          type: 'INTRO',
+          narration: `오늘 서울 날씨, 제 ${ctx.matchedEpisode}회 추첨일과 ${similarityText}% 닮았습니다! 그날 1등 번호는 무엇이었을까요?`,
+          subtitle: `오늘 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회)`,
+          minDurationMs: 1500,
+          visualData: {
+            phase: 'HOOK',
+            episode: ctx.episode,
+            matchedEpisode: ctx.matchedEpisode,
+            similarityPercent: ctx.similarityPercent,
+          },
+        },
+        {
+          id: 'sat-weather',
+          type: 'BODY',
+          narration: `오늘 서울은 ${ctx.todayWeather.conditionLabel}, 최저 ${ctx.todayWeather.minTemp.toFixed(1)}도 최고 ${ctx.todayWeather.maxTemp.toFixed(1)}도! ${ctx.matchedDate} 제 ${ctx.matchedEpisode}회 추첨일과 무려 ${similarityText}% 닮아 있습니다.`,
+          subtitle: `오늘 서울 ${ctx.todayWeather.conditionLabel} ↔ 제 ${ctx.matchedEpisode}회 유사도 ${similarityText}%`,
+          minDurationMs: 1500,
+          visualData: {
+            phase: 'WEATHER_MATCH',
+            todayDate: ctx.todayDate,
+            matchedDate: ctx.matchedDate,
+            similarityPercent: ctx.similarityPercent,
+          },
+        },
+        {
+          id: 'sat-reveal',
+          type: 'BODY',
+          narration: `그날 제 ${ctx.matchedEpisode}회 실제 1등 당첨번호는 ${ctx.matchedWinningNumbers.join(', ')}번, 보너스 볼은 ${ctx.matchedBonusNumber}번이었습니다.`,
+          subtitle: `제 ${ctx.matchedEpisode}회 1등: ${ctx.matchedWinningNumbers.join(' · ')} + ${ctx.matchedBonusNumber}`,
+          minDurationMs: 1500,
+          visualData: {
+            phase: 'WINNING_REVEAL',
+            matchedEpisode: ctx.matchedEpisode,
+            matchedWinningNumbers: ctx.matchedWinningNumbers,
+            matchedBonusNumber: ctx.matchedBonusNumber,
+          },
+        },
+        {
+          id: 'sat-versus',
+          type: 'BODY',
+          narration: versusNarration,
+          subtitle: versusSubtitle,
+          minDurationMs: 1500,
+          visualData: {
+            phase: 'VERSUS_ONE_PICK',
+            fridayOnePick: ctx.fridayOnePick,
+            overlappingNumbers: ctx.overlappingNumbers,
+          },
+        },
+        {
+          id: 'scene-outro',
+          type: 'OUTRO',
+          narration: HACTTO_OUTRO_NARRATION,
+          subtitle: HACTTO_OUTRO_SUBTITLE,
+          minDurationMs: 2000,
+          visualData: {
+            phase: 'OUTRO',
+            domain: 'hactto.com',
+          },
+        },
+      ],
+    };
+
+    const prompt = `
+당신은 핵또(Hactto) 공식 AI 로또 분석 크리에이터입니다.
+제 ${ctx.episode}회 토요일 로또 추첨을 앞두고, 오늘 서울 날씨와 유사한 역대 추첨일 당첨번호와 금요일 AI 원픽을 비교하는 토요일 날씨 특집 숏츠 대본을 JSON으로 작성해 주세요.
+주의: 최근 8주 중복 방지 쿨다운이 적용되므로 "역대 1위" 같은 단정적 표현은 절대 쓰지 말고, 반드시 "오늘 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회)"처럼 사실에 기반한 정직한 표현을 사용하세요.
+
+${SHORTS_RETENTION_HOOK_RULES}
+
+[데이터]
+- 다가오는 추첨 회차: 제 ${ctx.episode}회
+- 오늘 서울 날씨 (${ctx.todayDate}): ${ctx.todayWeather.conditionLabel}, 최저 ${ctx.todayWeather.minTemp.toFixed(1)}°C / 최고 ${ctx.todayWeather.maxTemp.toFixed(1)}°C, 습도 ${Math.round(ctx.todayWeather.avgHumidity)}%
+- 유사 역대 추첨일: 제 ${ctx.matchedEpisode}회 (${ctx.matchedDate}), 날씨 ${ctx.matchedWeather.conditionLabel}, 최저 ${ctx.matchedWeather.minTemp.toFixed(1)}°C / 최고 ${ctx.matchedWeather.maxTemp.toFixed(1)}°C, 습도 ${Math.round(ctx.matchedWeather.avgHumidity)}%
+- 날씨 종합 유사도: ${similarityText}%
+- 제 ${ctx.matchedEpisode}회 실제 당첨번호: ${ctx.matchedWinningNumbers.join(', ')} + 보너스 ${ctx.matchedBonusNumber}
+- 금요일 AI ONE-PICK: ${ctx.fridayOnePick.label} (${ctx.fridayOnePick.sourceName}) -> ${ctx.fridayOnePick.numbers.join(', ')}
+- 공통 교집합 번호: ${hasOverlaps ? ctx.overlappingNumbers.join(', ') : '없음'}
+
+[필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
+{
+  "title": "오늘 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회) 당첨번호 숏츠 제목 끝에 #Shorts 포함 (60자 이내, '역대 1위' 금지)",
+  "hookNarration": "인사말 없이 0~2초 안에 시선을 사로잡는 날씨 유사도 훅 나레이션 (60자 이내)",
+  "hookSubtitle": "오늘 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회) 핵심 자막 (42자 이내)",
+  "weatherNarration": "오늘 서울 날씨와 제 ${ctx.matchedEpisode}회 추첨일 날씨의 유사도를 속도감 있게 비교하는 나레이션 (75자 이내)",
+  "revealNarration": "제 ${ctx.matchedEpisode}회 실제 1등 당첨번호와 보너스 볼을 또박또박 공개하는 나레이션 (75자 이내)",
+  "versusNarration": "금요일 AI 원픽과 날씨 당첨번호의 교집합/대결 구도를 짚고 댓글 참여를 유도하는 나레이션 (85자 이내)"
+}
+`.trim();
+
+    try {
+      const parsed = await this.callGeminiJson<{
+        title?: string;
+        hookNarration?: string;
+        hookSubtitle?: string;
+        weatherNarration?: string;
+        revealNarration?: string;
+        versusNarration?: string;
+      }>(prompt);
+
+      if (parsed) {
+        if (parsed.title) fallback.title = parsed.title.slice(0, 95);
+        if (parsed.hookNarration)
+          fallback.scenes[0].narration = parsed.hookNarration;
+        if (parsed.hookSubtitle)
+          fallback.scenes[0].subtitle = parsed.hookSubtitle;
+        if (parsed.weatherNarration)
+          fallback.scenes[1].narration = parsed.weatherNarration;
+        if (parsed.revealNarration)
+          fallback.scenes[2].narration = parsed.revealNarration;
+        if (parsed.versusNarration)
+          fallback.scenes[3].narration = parsed.versusNarration;
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Saturday weather shorts Gemini enhancement skipped, using structured fallback: ${err?.message || err}`,
       );
     }
 

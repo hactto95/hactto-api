@@ -284,5 +284,67 @@ describe('GeminiService', () => {
 
       assertShortsScenePacingAndOutro(result.scenes);
     });
+
+    it('generateSaturdayWeatherShorts builds 5 retention scenes with exact phases, honest copy, and 2000ms OUTRO', async () => {
+      const result = await service.generateSaturdayWeatherShorts({
+        episode: 1151,
+        todayDate: '2025-01-18',
+        todayWeather: {
+          minTemp: -3.2,
+          maxTemp: 4.5,
+          avgHumidity: 52,
+          conditionLabel: '맑음',
+          skyCode: 'CLEAR',
+        },
+        matchedEpisode: 842,
+        matchedDate: '2019-01-19',
+        matchedWeather: {
+          minTemp: -3.0,
+          maxTemp: 4.8,
+          avgHumidity: 50,
+          conditionLabel: '맑음',
+        },
+        similarityPercent: 98.4,
+        matchedWinningNumbers: [7, 14, 21, 28, 35, 42],
+        matchedBonusNumber: 9,
+        fridayOnePick: {
+          label: '게임 E',
+          sourceName: '핵또 베이지안 프리미엄',
+          numbers: [7, 15, 21, 29, 36, 44],
+          tier: 'PREMIUM',
+        },
+        overlappingNumbers: [7, 21],
+      });
+
+      assertShortsScenePacingAndOutro(result.scenes);
+      expect(result.scenes).toHaveLength(5);
+      expect(result.scenes.map((s) => s.id)).toEqual([
+        'sat-hook',
+        'sat-weather',
+        'sat-reveal',
+        'sat-versus',
+        'scene-outro',
+      ]);
+      expect(result.scenes.map((s) => s.type)).toEqual([
+        'INTRO',
+        'BODY',
+        'BODY',
+        'BODY',
+        'OUTRO',
+      ]);
+      expect(result.scenes.map((s) => s.visualData?.phase)).toEqual([
+        'HOOK',
+        'WEATHER_MATCH',
+        'WINNING_REVEAL',
+        'VERSUS_ONE_PICK',
+        'OUTRO',
+      ]);
+      expect(result.scenes[0].subtitle).toContain(
+        '오늘 날씨와 98.4% 닮은 역대 추첨일 (제 842회)',
+      );
+      expect(result.title).not.toContain('역대 1위');
+      expect(result.scenes[0].narration).not.toContain('안녕하세요');
+      expect(result.scenes[3].narration).toContain('7, 21');
+    });
   });
 });
