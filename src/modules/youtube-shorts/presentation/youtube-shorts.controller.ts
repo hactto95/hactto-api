@@ -131,11 +131,12 @@ export class YoutubeShortsController {
       ShortsDayType.WED_TRIVIA,
       ShortsDayType.THU_TRIVIA,
       ShortsDayType.FRI_RECOMMEND,
+      ShortsDayType.SAT_WEATHER,
       ShortsDayType.SUN_REVIEW,
     ];
     if (!body.dayType || !validTypes.includes(body.dayType)) {
       throw new BadRequestException(
-        '유효한 요일 타입(MON_TRIVIA, TUE_TRIVIA, WED_TRIVIA, THU_TRIVIA, FRI_RECOMMEND, SUN_REVIEW)을 선택해 주세요.',
+        '유효한 요일 타입(MON_TRIVIA, TUE_TRIVIA, WED_TRIVIA, THU_TRIVIA, FRI_RECOMMEND, SAT_WEATHER, SUN_REVIEW)을 선택해 주세요.',
       );
     }
 
@@ -171,6 +172,7 @@ export class YoutubeShortsController {
       trivia?: Record<string, any>;
       recommendation?: Record<string, any>;
       review?: Record<string, any>;
+      weather?: Record<string, any>;
       scenes?: Array<{
         id: string;
         subtitle?: string;
@@ -203,6 +205,9 @@ export class YoutubeShortsController {
     }
     if (body.review && typeof body.review === 'object') {
       manifest.review = { ...(manifest.review || {}), ...body.review };
+    }
+    if (body.weather && typeof body.weather === 'object') {
+      manifest.weather = { ...(manifest.weather || {}), ...body.weather };
     }
 
     if (Array.isArray(body.scenes) && Array.isArray(manifest.scenes)) {

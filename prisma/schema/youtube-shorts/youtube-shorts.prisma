@@ -4,6 +4,7 @@ enum ShortsDayType {
   WED_TRIVIA
   THU_TRIVIA
   FRI_RECOMMEND
+  SAT_WEATHER
   SUN_REVIEW
 }
 

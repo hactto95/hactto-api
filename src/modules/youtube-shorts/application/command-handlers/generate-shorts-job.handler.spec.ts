@@ -6,6 +6,7 @@ import {
 import { GenerateShortsJobCommand } from '../commands/generate-shorts-job.command';
 import { GeminiService } from '../../../../common/services/gemini.service';
 import { GoogleTtsService } from '../../infrastructure/services/google-tts.service';
+import { KmaWeatherService } from '../../infrastructure/services/kma-weather.service';
 import { PremiumCommand } from '../../../lottery-analysis/domain/services/executor/commands/premium-command';
 import { prisma } from '../../../../libs/prisma';
 import {
@@ -34,6 +35,9 @@ jest.mock('../../../../libs/prisma', () => ({
       findFirst: jest.fn(),
       findMany: jest.fn(),
       create: jest.fn(),
+    },
+    episodeWeather: {
+      findMany: jest.fn(),
     },
   },
 }));
@@ -566,5 +570,225 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(review.gameComparisons[0].matchCount).toBe(4);
     expect(review.gameComparisons[0].nearMissNumbers).toEqual([26, 35]);
     expect(review.gameComparisons[0].rankLabel).toBe('4등 적중!');
+  });
+
+  it('generates Saturday Weather Shorts job with similarity match, 8-week cooldown, Friday AI ONE-PICK overlap, and 12:00 KST default upload time', async () => {
+    jest.useFakeTimers();
+    // 2025-01-18 09:30:00 KST (local/UTC before 12:00 so target 12:00 is in the future)
+    jest.setSystemTime(new Date(2025, 0, 18, 9, 30, 0));
+
+    const mockKmaWeatherService = {
+      fetchTodaySaturdayWeather: jest.fn().mockResolvedValue({
+        dateYmd: '20250118',
+        drawDate: '2025-01-18',
+        nx: 60,
+        ny: 127,
+        avgTemp: 1.0,
+        minTemp: -3.0,
+        maxTemp: 5.0,
+        precipitation: 0,
+        avgHumidity: 50,
+        avgWindSpeed: 2.0,
+        skyCode: 'CLEAR',
+        condition: 'CLEAR',
+        realtimePtyCode: 0,
+        realtimeRain1h: 0,
+      }),
+    } as unknown as KmaWeatherService;
+
+    const satHandler = new GenerateShortsJobHandler(
+      geminiService,
+      googleTtsService,
+      mockKmaWeatherService,
+    );
+
+    // Candidate 1 (episode 900) is 100% identical, but was recently shown in cooldown!
+    // Candidate 2 (episode 842) is 2nd most similar and NOT in cooldown -> must be picked!
+    // Candidate 3 (episode 700) is rainy and much less similar.
+    (prisma.episodeWeather.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        episode: 900,
+        drawDate: '2020-02-29',
+        avgTemp: 1.0,
+        minTemp: -3.0,
+        maxTemp: 5.0,
+        precipitation: 0,
+        avgHumidity: 50,
+        avgWindSpeed: 2.0,
+        skyCode: 'CLEAR',
+        condition: 'CLEAR',
+        winningNumber: {
+          episode: 900,
+          isDrawn: true,
+          lt1WnNo: 1,
+          lt2WnNo: 2,
+          lt3WnNo: 3,
+          lt4WnNo: 4,
+          lt5WnNo: 5,
+          lt6WnNo: 6,
+          ltBnsWnNo: 7,
+        },
+      },
+      {
+        episode: 842,
+        drawDate: '2019-01-19',
+        avgTemp: 1.2,
+        minTemp: -2.8,
+        maxTemp: 5.2,
+        precipitation: 0,
+        avgHumidity: 52,
+        avgWindSpeed: 2.2,
+        skyCode: 'CLEAR',
+        condition: 'CLEAR',
+        winningNumber: {
+          episode: 842,
+          isDrawn: true,
+          lt1WnNo: 14,
+          lt2WnNo: 26,
+          lt3WnNo: 32,
+          lt4WnNo: 36,
+          lt5WnNo: 39,
+          lt6WnNo: 42,
+          ltBnsWnNo: 38,
+        },
+      },
+      {
+        episode: 700,
+        drawDate: '2016-04-30',
+        avgTemp: 18.0,
+        minTemp: 14.0,
+        maxTemp: 22.0,
+        precipitation: 25.0,
+        avgHumidity: 88,
+        avgWindSpeed: 6.5,
+        skyCode: 'OVERCAST',
+        condition: 'RAIN',
+        winningNumber: {
+          episode: 700,
+          isDrawn: true,
+          lt1WnNo: 5,
+          lt2WnNo: 10,
+          lt3WnNo: 15,
+          lt4WnNo: 20,
+          lt5WnNo: 25,
+          lt6WnNo: 30,
+          ltBnsWnNo: 35,
+        },
+      },
+    ]);
+
+    // Recent 8 SAT_WEATHER jobs include episode 900 -> triggers cooldown skip
+    (prisma.youtubeShortsJob.findMany as jest.Mock).mockResolvedValueOnce([
+      {
+        manifestJson: JSON.stringify({
+          weather: { matchedEpisode: 900 },
+        }),
+      },
+    ]);
+
+    // Friday's FRI_RECOMMEND job for episode 1151 with AI ONE-PICK overlapping [14, 39]
+    (prisma.youtubeShortsJob.findFirst as jest.Mock).mockResolvedValueOnce({
+      id: 'fri-job-1151',
+      episode: 1151,
+      dayType: ShortsDayType.FRI_RECOMMEND,
+      manifestJson: JSON.stringify({
+        recommendation: {
+          bestPickGame: {
+            label: '게임 E',
+            sourceName: '핵또 베이지안 프리미엄',
+            numbers: [4, 14, 21, 33, 39, 45],
+            tier: 'PREMIUM',
+          },
+        },
+      }),
+    });
+
+    const res = await satHandler.execute(
+      new GenerateShortsJobCommand(ShortsDayType.SAT_WEATHER, 1151, true),
+    );
+
+    jest.useRealTimers();
+
+    expect(res.success).toBe(true);
+    expect(res.skipped).toBe(false);
+    expect(res.job.dayType).toBe(ShortsDayType.SAT_WEATHER);
+    expect(res.job.status).toBe(ShortsJobStatus.READY_FOR_REVIEW);
+    expect(res.job.scheduledUploadAt.getHours()).toBe(12);
+    expect(res.job.scheduledUploadAt.getMinutes()).toBe(0);
+
+    const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.dayType).toBe(ShortsDayType.SAT_WEATHER);
+    expect(manifest.weather).toMatchObject({
+      episode: 1151,
+      todayDate: '2025-01-18',
+      todayWeather: {
+        minTemp: -3.0,
+        maxTemp: 5.0,
+        avgHumidity: 50,
+        conditionLabel: '맑음',
+        skyCode: 'CLEAR',
+      },
+      matchedEpisode: 842,
+      matchedDate: '2019-01-19',
+      matchedWeather: {
+        minTemp: -2.8,
+        maxTemp: 5.2,
+        avgHumidity: 52,
+        conditionLabel: '맑음',
+      },
+      matchedWinningNumbers: [14, 26, 32, 36, 39, 42],
+      matchedBonusNumber: 38,
+      fridayOnePick: {
+        label: '게임 E',
+        sourceName: '핵또 베이지안 프리미엄',
+        numbers: [4, 14, 21, 33, 39, 45],
+        tier: 'PREMIUM',
+      },
+      overlappingNumbers: [14, 39],
+    });
+    expect(manifest.weather.similarityPercent).toBeGreaterThan(95);
+    expect(manifest.scenes.map((s: any) => s.id)).toEqual([
+      'sat-hook',
+      'sat-weather',
+      'sat-reveal',
+      'sat-versus',
+      'scene-outro',
+    ]);
+    expect(manifest.scenes[4].durationInFrames).toBeGreaterThanOrEqual(60);
+  });
+
+  it('throws clear BadRequestException for SAT_WEATHER when episode_weather table is empty', async () => {
+    const mockKmaWeatherService = {
+      fetchTodaySaturdayWeather: jest.fn().mockResolvedValue({
+        dateYmd: '20250118',
+        drawDate: '2025-01-18',
+        nx: 60,
+        ny: 127,
+        avgTemp: 1.0,
+        minTemp: -3.0,
+        maxTemp: 5.0,
+        precipitation: 0,
+        avgHumidity: 50,
+        avgWindSpeed: 2.0,
+        skyCode: 'CLEAR',
+        condition: 'CLEAR',
+        realtimePtyCode: 0,
+        realtimeRain1h: 0,
+      }),
+    } as unknown as KmaWeatherService;
+
+    const satHandler = new GenerateShortsJobHandler(
+      geminiService,
+      googleTtsService,
+      mockKmaWeatherService,
+    );
+
+    (prisma.episodeWeather.findMany as jest.Mock).mockResolvedValueOnce([]);
+
+    await expect(
+      satHandler.execute(
+        new GenerateShortsJobCommand(ShortsDayType.SAT_WEATHER, 1151, true),
+      ),
+    ).rejects.toThrow('episode_weather');
   });
 });
