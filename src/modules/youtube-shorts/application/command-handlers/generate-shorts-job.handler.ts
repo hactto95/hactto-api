@@ -204,7 +204,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     const { recentHotNumbers, recentColdNumbers } =
       await this.computeRecentHotCold(prevRound);
 
-    const recommendedGames = await this.resolveRecommendedFiveGames(
+    const rawRecommendedGames = await this.resolveRecommendedFiveGames(
       targetEpisode,
       prevRound,
       prevSixBalls,
@@ -213,14 +213,27 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       recentColdNumbers,
     );
 
-    const premiumBest = recommendedGames.find((g) => g.tier === 'PREMIUM');
-    const best =
+    const premiumBest = rawRecommendedGames.find((g) => g.tier === 'PREMIUM');
+    const selectedBest =
       premiumBest ||
-      [...recommendedGames].sort((a, b) => {
+      [...rawRecommendedGames].sort((a, b) => {
         const sumA = a.numbers.reduce((x, y) => x + y, 0);
         const sumB = b.numbers.reduce((x, y) => x + y, 0);
         return Math.abs(sumA - 135) - Math.abs(sumB - 135);
       })[0];
+
+    // 시청 유지율 극대화: AI ONE-PICK을 마지막 슬롯(게임 E)에 고정 배치하여 끝까지 시청 유도
+    const orderedGames = [...rawRecommendedGames];
+    const bestIdx = orderedGames.indexOf(selectedBest);
+    if (bestIdx !== -1 && bestIdx !== orderedGames.length - 1) {
+      const [movedBest] = orderedGames.splice(bestIdx, 1);
+      orderedGames.push(movedBest);
+    }
+    const recommendedGames = orderedGames.map((item, idx) => ({
+      ...item,
+      label: `게임 ${String.fromCharCode(65 + idx)}`,
+    }));
+    const best = recommendedGames[recommendedGames.length - 1];
 
     const bestSum = best.numbers.reduce((a, b) => a + b, 0);
     const bestOdd = best.numbers.filter((n) => n % 2 !== 0).length;
@@ -799,7 +812,14 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       });
     }
 
-    return analyzed.slice(0, 5).map((item, idx) => ({
+    const fiveGames = analyzed.slice(0, 5);
+    const premiumIdx = fiveGames.findIndex((item) => item.tier === 'PREMIUM');
+    if (premiumIdx !== -1 && premiumIdx !== fiveGames.length - 1) {
+      const [premiumItem] = fiveGames.splice(premiumIdx, 1);
+      fiveGames.push(premiumItem);
+    }
+
+    return fiveGames.map((item, idx) => ({
       ...item,
       label: `게임 ${String.fromCharCode(65 + idx)}`,
     }));
