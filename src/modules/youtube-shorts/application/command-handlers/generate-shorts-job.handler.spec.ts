@@ -224,7 +224,7 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     );
   });
 
-  it('generates Monday Korea Lotto Trivia Shorts job with MON_TRIVIA dayType, KOREA_LOTTO question, and 5-second hactto.com outro', async () => {
+  it('generates Monday Korea Lotto Trivia Shorts job with MON_TRIVIA dayType, KOREA_LOTTO question, and 2-second minimum hactto.com outro', async () => {
     const res = await handler.execute(
       new GenerateShortsJobCommand(ShortsDayType.MON_TRIVIA, 1151, true),
     );
@@ -244,7 +244,7 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(manifest.scenes[manifest.scenes.length - 1].type).toBe('OUTRO');
     expect(
       manifest.scenes[manifest.scenes.length - 1].durationInFrames,
-    ).toBeGreaterThanOrEqual(150);
+    ).toBeGreaterThanOrEqual(60);
   });
 
   it('generates Tuesday Number Lore Trivia Shorts job with TUE_TRIVIA dayType and NUMBER_LORE question', async () => {
@@ -267,7 +267,7 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(manifest.scenes[manifest.scenes.length - 1].type).toBe('OUTRO');
     expect(
       manifest.scenes[manifest.scenes.length - 1].durationInFrames,
-    ).toBeGreaterThanOrEqual(150);
+    ).toBeGreaterThanOrEqual(60);
   });
 
   it('generates Wednesday World History Trivia Shorts job with WED_TRIVIA dayType and WORLD_HISTORY question', async () => {
@@ -423,12 +423,15 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
       '게임 D',
       '게임 E',
     ]);
-    expect(games[0].tier).toBe('PREMIUM');
-    expect(games[0].numbers).toEqual([2, 9, 17, 24, 33, 41]);
-    expect(games.slice(1).every((g: any) => g.tier === 'STANDARD')).toBe(true);
+    expect(games[4].label).toBe('게임 E');
+    expect(games[4].tier).toBe('PREMIUM');
+    expect(games[4].numbers).toEqual([2, 9, 17, 24, 33, 41]);
+    expect(games.slice(0, 4).every((g: any) => g.tier === 'STANDARD')).toBe(
+      true,
+    );
 
     const manifest = JSON.parse(res.job.manifestJson);
-    expect(manifest.recommendation.bestPickGame.label).toBe('게임 A');
+    expect(manifest.recommendation.bestPickGame.label).toBe('게임 E');
     expect(manifest.recommendation.bestPickGame.tier).toBe('PREMIUM');
     expect(manifest.recommendation.bestPickGame.numbers).toEqual([
       2, 9, 17, 24, 33, 41,
@@ -437,7 +440,7 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     executeSpy.mockRestore();
   });
 
-  it('executes PremiumCommand on-the-fly when no DB PREMIUM prediction exists and tags Game A as PREMIUM', async () => {
+  it('executes PremiumCommand on-the-fly when no DB PREMIUM prediction exists and tags Game E as PREMIUM', async () => {
     expect(PREMIUM_ALGORITHM_TYPES).toHaveLength(7);
     expect(pickRandomPremiumAlgorithm(PREMIUM_ALGORITHM_TYPES, () => 0)).toBe(
       'MUTUAL_INFORMATION_PREMIUM',
@@ -460,13 +463,15 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     const games = JSON.parse(res.job.recommendedGames!);
     expect(games).toHaveLength(5);
     expect(games[0].label).toBe('게임 A');
-    expect(games[0].tier).toBe('PREMIUM');
-    expect(games[0].numbers).toEqual([1, 7, 14, 28, 39, 45]);
     expect(games[4].label).toBe('게임 E');
-    expect(games.slice(1).every((g: any) => g.tier === 'STANDARD')).toBe(true);
+    expect(games[4].tier).toBe('PREMIUM');
+    expect(games[4].numbers).toEqual([1, 7, 14, 28, 39, 45]);
+    expect(games.slice(0, 4).every((g: any) => g.tier === 'STANDARD')).toBe(
+      true,
+    );
 
     const manifest = JSON.parse(res.job.manifestJson);
-    expect(manifest.recommendation.bestPickGame.label).toBe('게임 A');
+    expect(manifest.recommendation.bestPickGame.label).toBe('게임 E');
     expect(manifest.recommendation.bestPickGame.tier).toBe('PREMIUM');
 
     executeSpy.mockRestore();
@@ -496,6 +501,7 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(games.every((g: any) => g.tier === 'STANDARD')).toBe(true);
 
     const manifest = JSON.parse(res.job.manifestJson);
+    expect(manifest.recommendation.bestPickGame.label).toBe('게임 E');
     expect(manifest.recommendation.bestPickGame.tier).toBe('STANDARD');
 
     executeSpy.mockRestore();

@@ -106,7 +106,7 @@ describe('GoogleTtsService', () => {
     });
   });
 
-  it('appends the 3.5-second minimum (105 frames) hactto.com promo outro when missing and computes deterministic scene frame offsets', async () => {
+  it('appends the 2.0-second minimum (60 frames) hactto.com promo outro when missing and computes deterministic scene frame offsets', async () => {
     const result = await service.synthesizeScenes([
       {
         id: 'tue-intro',
@@ -137,11 +137,13 @@ describe('GoogleTtsService', () => {
     const outro = result.scenes[2];
     expect(outro.type).toBe('OUTRO');
     expect(outro.narration).toBe(HACTTO_OUTRO_NARRATION);
-    expect(outro.narration).toContain('핵또를');
+    expect(outro.narration).toBe('핵또닷컴에서 무료로 확인하세요!');
     expect(outro.narration).not.toContain('hactto.com');
     expect(outro.subtitle).toBe(HACTTO_OUTRO_SUBTITLE);
+    expect(outro.subtitle).toBe('무료 AI 로또 분석 · 지금 hactto.com 검색!');
     expect(outro.subtitle).toContain('hactto.com');
-    expect(HACTTO_OUTRO_FRAMES).toBe(105);
+    expect(outro.minDurationMs).toBe(2000);
+    expect(HACTTO_OUTRO_FRAMES).toBe(60);
     expect(outro.durationInFrames).toBeGreaterThanOrEqual(HACTTO_OUTRO_FRAMES);
     expect(result.totalFrames).toBe(
       result.scenes[0].durationInFrames +
@@ -204,10 +206,13 @@ describe('GoogleTtsService', () => {
       expect(scene.durationMs).toBe(5900);
     });
 
-    it('sends normalized pronunciation to Google Cloud TTS and enforces 3.5s (105 frames) minimum on OUTRO', async () => {
+    it('sends normalized pronunciation to Google Cloud TTS and enforces 2.0s (60 frames) minimum on OUTRO', async () => {
+      const mp3Base64_1200ms = buildSyntheticMpeg2Mp3Buffer(50, true).toString(
+        'base64',
+      );
       const fetchMock = jest.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ audioContent: mp3Base64_2400ms }),
+        json: async () => ({ audioContent: mp3Base64_1200ms }),
       } as unknown as Response);
       global.fetch = fetchMock;
 
@@ -225,8 +230,8 @@ describe('GoogleTtsService', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const requestBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
       expect(requestBody.input.text).toBe('지금 핵또를 검색하세요!');
-      expect(scene.durationInFrames).toBe(105);
-      expect(scene.durationMs).toBe(3500);
+      expect(scene.durationInFrames).toBe(60);
+      expect(scene.durationMs).toBe(2000);
     });
   });
 

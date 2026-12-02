@@ -37,6 +37,7 @@ describe('PaymentService', () => {
       confirmPayment: jest.fn(),
       payWithBillingKey: jest.fn(),
       cancelPayment: jest.fn(),
+      isTestMode: jest.fn().mockReturnValue(false),
     };
 
     mockHonService = {
@@ -107,7 +108,7 @@ describe('PaymentService', () => {
     it('should confirm payment, call portone, approve aggregate and charge Hon', async () => {
       const projection = {
         paymentId: 'payment-1',
-        visitorId: 'visitor-1',
+        userId: 'user-1',
         amount: 1000,
         orderId: 'order-1',
         orderName: 'order-name',
@@ -121,7 +122,7 @@ describe('PaymentService', () => {
           paymentId: 'payment-1',
           eventType: 'PaymentRequested',
           payload: {
-            visitorId: 'visitor-1',
+            userId: 'user-1',
             amount: 1000,
             orderId: 'order-1',
             orderName: 'order-name',
@@ -151,7 +152,7 @@ describe('PaymentService', () => {
       );
       expect(mockHonService.chargeHon).toHaveBeenCalledWith(
         'payment-1',
-        'visitor-1',
+        'user-1',
         30,
       );
     });

@@ -1,8 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ManagerController } from '../../src/modules/manager/presentation/manager.controller';
-import { VISITOR_REPOSITORY_TOKEN } from '../../src/modules/user/domain/ports/visitor.port';
+import { USER_REPOSITORY_TOKEN } from '../../src/modules/user/domain/ports/user.port';
 import { HonService } from '../../src/modules/user/application/hon.service';
 import { RedisService } from '../../src/helpers/redis/application/redis.service';
+import { BadWordsService } from '../../src/modules/user/application/bad-words.service';
+import { AppGateway } from '../../src/app.gateway';
 import { NotFoundException } from '@nestjs/common';
 import { RequestParser } from '../../src/common/utils/request-parser';
 
@@ -21,8 +23,12 @@ jest.mock('../../src/libs/prisma', () => ({
       findUnique: jest.fn(),
       update: jest.fn(),
     },
-    visitor: {
+    user: {
       findUnique: jest.fn(),
+    },
+    block: {
+      upsert: jest.fn().mockResolvedValue(undefined),
+      deleteMany: jest.fn().mockResolvedValue(undefined),
     },
     paymentProjection: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -34,13 +40,13 @@ import { prisma } from '../../src/libs/prisma';
 
 describe('ManagerController', () => {
   let controller: ManagerController;
-  let mockVisitorRepository: any;
+  let mockUserRepository: any;
   let mockHonService: any;
   let mockRedisService: any;
 
   beforeEach(async () => {
-    mockVisitorRepository = {
-      updateBlockStatus: jest.fn().mockResolvedValue(undefined),
+    mockUserRepository = {
+      findById: jest.fn(),
     };
 
     mockHonService = {
@@ -50,14 +56,31 @@ describe('ManagerController', () => {
 
     mockRedisService = {
       set: jest.fn(),
+      del: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ManagerController],
       providers: [
-        { provide: VISITOR_REPOSITORY_TOKEN, useValue: mockVisitorRepository },
+        { provide: USER_REPOSITORY_TOKEN, useValue: mockUserRepository },
         { provide: HonService, useValue: mockHonService },
         { provide: RedisService, useValue: mockRedisService },
+        {
+          provide: BadWordsService,
+          useValue: {
+            getBadWords: jest.fn().mockReturnValue([]),
+            addBadWord: jest.fn(),
+            removeBadWord: jest.fn(),
+          },
+        },
+        {
+          provide: AppGateway,
+          useValue: {
+            server: { emit: jest.fn() },
+            broadcastNotification: jest.fn(),
+            sendNotificationToUser: jest.fn(),
+          },
+        },
         {
           provide: RequestParser,
           useValue: {
@@ -107,31 +130,33 @@ describe('ManagerController', () => {
     });
   });
 
-  describe('blockVisitor', () => {
-    it('should throw NotFoundException if visitor is not found', async () => {
-      (prisma.visitor.findUnique as jest.Mock).mockResolvedValue(null);
+  describe('blockUser', () => {
+    it('should throw NotFoundException if user is not found', async () => {
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue(null);
 
       await expect(
-        controller.blockVisitor('visitor-1', { reason: 'spam' }),
+        controller.blockUser('user-1', { description: 'spam', period: 24 }),
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('should block visitor, update DB and save to redis status', async () => {
-      (prisma.visitor.findUnique as jest.Mock).mockResolvedValue({
-        id: 'visitor-1',
+    it('should block user, upsert DB block record and save to redis status', async () => {
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+        id: 'user-1',
       });
 
-      const result = await controller.blockVisitor('visitor-1', {
-        reason: 'spam',
+      const result = await controller.blockUser('user-1', {
+        description: 'spam',
+        period: 24,
       });
 
       expect(result).toEqual({ success: true });
-      expect(mockVisitorRepository.updateBlockStatus).toHaveBeenCalledWith(
-        'visitor-1',
-        true,
+      expect(prisma.block.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { userId: 'user-1' },
+        }),
       );
       expect(mockRedisService.set).toHaveBeenCalledWith(
-        'visitor-blocked:visitor-1',
+        'user-blocked:user-1',
         'true',
         expect.any(Number),
       );
