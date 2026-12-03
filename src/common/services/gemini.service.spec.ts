@@ -1,4 +1,11 @@
-import { GeminiService } from './gemini.service';
+import {
+  GeminiService,
+  SHORTS_SERIES_LABELS,
+  SHORTS_TITLE_HASHTAGS,
+  buildTriviaCuriosityFallbackHook,
+  containsTriviaAnswerSpoiler,
+  formatCuriosityShortsTitle,
+} from './gemini.service';
 
 describe('GeminiService', () => {
   let service: GeminiService;
@@ -345,6 +352,51 @@ describe('GeminiService', () => {
       expect(result.title).not.toContain('역대 1위');
       expect(result.scenes[0].narration).not.toContain('안녕하세요');
       expect(result.scenes[3].narration).toContain('7, 21');
+    });
+
+    it('formats curiosity-gap shorts titles with unified hashtags and blocks trivia spoilers', async () => {
+      const formatted = formatCuriosityShortsTitle(
+        '로또 추첨기의 이름을 알고 계셨나요? | 핵또 과학·확률 퀴즈 #Shorts #로또 #Hactto',
+        SHORTS_SERIES_LABELS.TRIVIA,
+      );
+      expect(formatted).toBe(
+        `로또 추첨기의 이름을 알고 계셨나요? | 핵또 데일리 퀴즈 ${SHORTS_TITLE_HASHTAGS}`,
+      );
+      expect(formatted.length).toBeLessThanOrEqual(100);
+      expect(
+        containsTriviaAnswerSpoiler('프랑스 비너스 추첨기!', '비너스(Venus)'),
+      ).toBe(true);
+      expect(
+        buildTriviaCuriosityFallbackHook({
+          question:
+            '대한민국 로또 6/45 추첨 방송에서 사용하고 있는 프랑스 아카니스(Akanis)사의 공기 혼합 방식 추첨기 모델 이름은 무엇일까요?',
+          categoryLabel: '과학·확률',
+          answer: '비너스(Venus)',
+        }),
+      ).toBe('로또 추첨기 모델 이름, 알고 계셨나요?');
+
+      const triviaResult = await service.generateTuesdayTriviaShorts({
+        episode: 1234,
+        dayType: 'THU_TRIVIA',
+        trivia: {
+          id: 'sm-001',
+          category: 'SCIENCE_MATH',
+          categoryLabel: '과학·확률',
+          difficulty: '보통',
+          question:
+            '대한민국 로또 6/45 추첨 방송에서 사용하고 있는 프랑스 아카니스(Akanis)사의 공기 혼합 방식 추첨기 모델 이름은 무엇일까요?',
+          options: ['비너스', '아폴로', '헤르메스'],
+          answer: '비너스(Venus)',
+          funFactTitle:
+            '강력한 공기 제트로 공을 섞는 프랑스제 비너스(Venus) 추첨기!',
+          explanation: '프랑스 아카니스사의 비너스 추첨기를 사용합니다.',
+        },
+      });
+      expect(triviaResult.title).not.toContain('비너스');
+      expect(triviaResult.title).not.toContain('아카니스');
+      expect(triviaResult.title).toContain(
+        '| 핵또 데일리 퀴즈 #Shorts #로또 #Hactto',
+      );
     });
   });
 });
