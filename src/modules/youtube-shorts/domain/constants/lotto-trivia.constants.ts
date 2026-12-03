@@ -120,10 +120,99 @@ export function normalizeLegacyTriviaId(rawId?: string | null): string | null {
   return trimmed;
 }
 
+const CATEGORY_SEED_OFFSET: Record<QuizCategory, number> = {
+  KOREA_LOTTO: 11,
+  NUMBER_LORE: 29,
+  WORLD_HISTORY: 47,
+  SCIENCE_MATH: 71,
+};
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function createMulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function deterministicShuffle<T>(items: readonly T[], seed: number): T[] {
+  const arr = [...items];
+  const rand = createMulberry32(seed);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * 퀴즈 보기의 정답 위치가 1번(인덱스 0)에 편중되지 않도록
+ * 블록 순열(permuted block) 기반으로 각 보기 번호에 균등 분산시키는 결정론적 셔플러
+ */
+export function shuffleTriviaOptionsBalanced(
+  trivia: QuizQuestion,
+  cycleOffset = 1,
+): QuizQuestion {
+  const options = trivia.options || [];
+  if (options.length < 2) {
+    return trivia;
+  }
+
+  // O/X 퀴즈는 관례상 O, X 순서를 유지
+  if (options.length === 2 && options.includes('O') && options.includes('X')) {
+    return trivia;
+  }
+
+  const answerIdx = options.indexOf(trivia.answer);
+  if (answerIdx === -1) {
+    return trivia;
+  }
+
+  const numMatch = /(\d+)$/.exec(trivia.id);
+  const seq = numMatch ? Math.max(0, parseInt(numMatch[1], 10) - 1) : 0;
+  const n = options.length;
+  const blockIndex = Math.floor(seq / n);
+  const posInBlock = seq % n;
+  const catSalt = CATEGORY_SEED_OFFSET[trivia.category] ?? 17;
+
+  const slotIndices = Array.from({ length: n }, (_, i) => i);
+  const blockSeed = hashSeed(
+    `${trivia.category}:block:${blockIndex}:cycle:${cycleOffset}:${catSalt}`,
+  );
+  const blockPerm = deterministicShuffle(slotIndices, blockSeed);
+  const targetAnswerIdx = blockPerm[posInBlock];
+
+  const distractors = options.filter((_, idx) => idx !== answerIdx);
+  const distractorSeed = hashSeed(
+    `${trivia.id}:distractors:cycle:${cycleOffset}`,
+  );
+  const shuffledDistractors = deterministicShuffle(distractors, distractorSeed);
+
+  const reordered = [...shuffledDistractors];
+  reordered.splice(targetAnswerIdx, 0, trivia.answer);
+
+  return {
+    ...trivia,
+    options: reordered,
+  };
+}
+
 /**
  * 가드레일 1 & 다회차 순회(triviaCycle) 출제 알고리즘:
  * 1) 요일별 테마 파티션(1개 또는 다중 카테고리)의 문항 풀을 구성하여 배타적 출제
  * 2) 현재 순회(maxCycle)에서 해당 요일의 문항이 모두 출제되면 자동으로 triviaCycle = maxCycle + 1 (2번째·N번째 순회)로 승급하여 다시 처음부터 순회
+ * 3) 출제 문항의 보기 순서를 블록 순열 기반으로 균등 분산하여 1번 편중을 방지
  */
 export function pickNextShortsTriviaByDay(params: {
   dayType: TriviaShortsDayType;
@@ -173,7 +262,7 @@ export function pickNextShortsTriviaByDay(params: {
     const pool = THEME_QUESTION_POOLS[selectedCategory];
     const picked = pool.find((q) => !activeUsedSet.has(q.id)) || pool[0];
     return {
-      trivia: picked,
+      trivia: shuffleTriviaOptionsBalanced(picked, targetCycle),
       triviaCycle: targetCycle,
       selectedCategory,
     };
@@ -201,7 +290,7 @@ export function pickNextShortsTriviaByDay(params: {
     );
     if (picked) {
       return {
-        trivia: picked,
+        trivia: shuffleTriviaOptionsBalanced(picked, targetCycle),
         triviaCycle: targetCycle,
         selectedCategory: category,
       };
@@ -211,7 +300,10 @@ export function pickNextShortsTriviaByDay(params: {
   // 안전 폴백
   const fallbackCategory = categories[startIdx] || categories[0];
   return {
-    trivia: THEME_QUESTION_POOLS[fallbackCategory][0],
+    trivia: shuffleTriviaOptionsBalanced(
+      THEME_QUESTION_POOLS[fallbackCategory][0],
+      targetCycle,
+    ),
     triviaCycle: targetCycle,
     selectedCategory: fallbackCategory,
   };

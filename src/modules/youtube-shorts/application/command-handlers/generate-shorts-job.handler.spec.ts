@@ -244,7 +244,8 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(manifest.dayType).toBe(ShortsDayType.MON_TRIVIA);
     expect(manifest.trivia.category).toBe('KOREA_LOTTO');
     expect(manifest.trivia.triviaCycle).toBe(1);
-    expect(manifest.scenes[0].id).toBe('mon-intro');
+    expect(manifest.scenes[0].id).toBe('scene-weekly-intro');
+    expect(manifest.scenes[1].id).toBe('mon-intro');
     expect(manifest.scenes[manifest.scenes.length - 1].type).toBe('OUTRO');
     expect(
       manifest.scenes[manifest.scenes.length - 1].durationInFrames,
@@ -267,7 +268,8 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     expect(manifest.dayType).toBe(ShortsDayType.TUE_TRIVIA);
     expect(manifest.trivia.category).toBe('NUMBER_LORE');
     expect(manifest.trivia.triviaCycle).toBe(1);
-    expect(manifest.scenes[0].id).toBe('tue-intro');
+    expect(manifest.scenes[0].id).toBe('scene-weekly-intro');
+    expect(manifest.scenes[1].id).toBe('tue-intro');
     expect(manifest.scenes[manifest.scenes.length - 1].type).toBe('OUTRO');
     expect(
       manifest.scenes[manifest.scenes.length - 1].durationInFrames,
@@ -289,7 +291,8 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     const manifest = JSON.parse(res.job.manifestJson);
     expect(manifest.dayType).toBe(ShortsDayType.WED_TRIVIA);
     expect(manifest.trivia.category).toBe('WORLD_HISTORY');
-    expect(manifest.scenes[0].id).toBe('wed-intro');
+    expect(manifest.scenes[0].id).toBe('scene-weekly-intro');
+    expect(manifest.scenes[1].id).toBe('wed-intro');
   });
 
   it('generates Thursday Science/Math Trivia Shorts job with THU_TRIVIA dayType and SCIENCE_MATH question', async () => {
@@ -307,10 +310,11 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     const manifest = JSON.parse(res.job.manifestJson);
     expect(manifest.dayType).toBe(ShortsDayType.THU_TRIVIA);
     expect(manifest.trivia.category).toBe('SCIENCE_MATH');
-    expect(manifest.scenes[0].id).toBe('thu-intro');
-    expect(manifest.scenes[0].narration).not.toContain('ㅁ');
-    expect(manifest.scenes[0].narration).not.toContain('3초 안에 맞춰보세요');
-    expect(manifest.scenes[0].narration).toContain(
+    expect(manifest.scenes[0].id).toBe('scene-weekly-intro');
+    expect(manifest.scenes[1].id).toBe('thu-intro');
+    expect(manifest.scenes[1].narration).not.toContain('ㅁ');
+    expect(manifest.scenes[1].narration).not.toContain('3초 안에 맞춰보세요');
+    expect(manifest.scenes[1].narration).toContain(
       '정답은 잠시 후 공개됩니다!',
     );
   });
@@ -748,13 +752,14 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
     });
     expect(manifest.weather.similarityPercent).toBeGreaterThan(95);
     expect(manifest.scenes.map((s: any) => s.id)).toEqual([
+      'scene-weekly-intro',
       'sat-hook',
       'sat-weather',
       'sat-reveal',
       'sat-versus',
       'scene-outro',
     ]);
-    expect(manifest.scenes[4].durationInFrames).toBeGreaterThanOrEqual(60);
+    expect(manifest.scenes[5].durationInFrames).toBeGreaterThanOrEqual(60);
   });
 
   it('throws clear BadRequestException for SAT_WEATHER when episode_weather table is empty', async () => {

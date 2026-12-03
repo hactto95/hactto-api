@@ -148,6 +148,136 @@ export const SHORTS_RETENTION_HOOK_RULES = `[시청 유지율(Retention) 절대 
 - 첫 문장은 반드시 15자 이내의 호기심 유발 질문 또는 강렬한 숫자 대비 훅으로 시작해 0.1초 안에 시선을 고정하세요.
 - 각 BODY 씬 나레이션은 최대 2문장(35자 이내)으로 군더더기 없이 속도감 있게 작성하세요.`;
 
+export const SHORTS_TITLE_HASHTAGS = '#Shorts #로또 #Hactto';
+
+export const SHORTS_SERIES_LABELS = {
+  TRIVIA: '핵또 데일리 퀴즈',
+  FRI_RECOMMEND: '핵또 AI 추천',
+  SAT_WEATHER: '핵또 날씨 로또',
+  SUN_REVIEW: '핵또 당첨 분석',
+} as const;
+
+/**
+ * 어절(공백) 경계를 보존하며 최대 길이 이내로 자연스럽게 압축
+ */
+function trimAtWordBoundary(text: string, maxLength: number): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  const sliced = normalized.slice(0, maxLength);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const candidate =
+    lastSpace >= Math.floor(maxLength * 0.6)
+      ? sliced.slice(0, lastSpace)
+      : sliced;
+  return candidate.replace(/[,·\-:|]+$/, '').trim();
+}
+
+/**
+ * 퀴즈 정답 스포일러 여부 검사 (정답 원문 및 괄호 안 영문/핵심 키워드 포함 여부 확인)
+ */
+export function containsTriviaAnswerSpoiler(
+  title: string,
+  answer: string,
+): boolean {
+  const normalizedTitle = String(title || '').toLowerCase();
+  const rawAnswer = String(answer || '').trim();
+  if (!normalizedTitle || !rawAnswer) return false;
+
+  const tokens = new Set<string>();
+  const stripped = rawAnswer.replace(/\([^()]*\)/g, '').trim();
+  if (stripped.length >= 2) tokens.add(stripped.toLowerCase());
+  if (rawAnswer.length >= 2) tokens.add(rawAnswer.toLowerCase());
+
+  const parenMatches = rawAnswer.matchAll(/\(([^()]+)\)/g);
+  for (const m of parenMatches) {
+    const inner = m[1].trim();
+    if (inner.length >= 2) tokens.add(inner.toLowerCase());
+  }
+
+  for (const token of tokens) {
+    if (normalizedTitle.includes(token)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 긴 시험형 퀴즈 문장 대신 30자 이내의 완결된 호기심 유발 훅을 생성하는 Fallback 빌더
+ * - 괄호/장황한 수식어/제조사·힌트 스포일러를 제거하고 문장이 중간에 잘리지 않도록 보장
+ */
+export function buildTriviaCuriosityFallbackHook(params: {
+  question: string;
+  categoryLabel: string;
+  answer: string;
+}): string {
+  const cleaned = String(params.question || '')
+    .replace(/\([^()]*\)/g, '')
+    .replace(/（[^（）]*）/g, '')
+    .replace(/로또\s*6\s*\/\s*45/g, '로또')
+    .replace(/^(?:대한민국|한국|우리나라|동행복권)\s+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // 이미 32자 이내의 간결한 질문이고 정답 스포일러가 없으면 그대로 사용
+  if (
+    cleaned.length >= 8 &&
+    cleaned.length <= 32 &&
+    !containsTriviaAnswerSpoiler(cleaned, params.answer)
+  ) {
+    return cleaned.endsWith('?') ? cleaned : `${cleaned}?`;
+  }
+
+  // 장문 퀴즈인 경우 마지막 핵심 명사구("... 추첨기 모델 이름은 무엇일까요?" 등)를 추출해 짧은 호기심 질문으로 재구성
+  const coreMatch = cleaned.match(
+    /((?:[가-힣A-Za-z0-9·]+\s+){1,2}[가-힣A-Za-z0-9·]+(?:은|는|이|가)?\s*(?:무엇|몇|누구|어디|언제|어느)[^?]*\??)$/,
+  );
+  if (coreMatch) {
+    const core = coreMatch[1]
+      .replace(/\s*(?:무엇일까요|무엇인가요|무엇일까|무엇)\??$/g, '')
+      .replace(/[은는이가]$/, '')
+      .trim();
+    if (core.length >= 4 && core.length <= 20) {
+      const prefix = core.includes('로또') ? '' : '로또 ';
+      const candidate = `${prefix}${core}, 알고 계셨나요?`;
+      if (!containsTriviaAnswerSpoiler(candidate, params.answer)) {
+        return candidate;
+      }
+    }
+  }
+
+  return `99%가 모르는 ${params.categoryLabel} 비밀, 맞출 수 있을까?`;
+}
+
+/**
+ * 전 요일 숏츠 제목 표준 포맷터
+ * - 출력 형식: "{호기심 유발 훅} | {시리즈명} #Shorts #로또 #Hactto" (YouTube 100자 이내 보장)
+ * - LLM이 이미 꼬리표(| 핵또 ...)나 해시태그(#Shorts, #로또, #Hactto)를 붙였더라도 중복 제거 후 1회만 부착
+ */
+export function formatCuriosityShortsTitle(
+  rawTitle: string,
+  seriesLabel: string,
+  fallbackHook = '오늘의 로또 시크릿, 알고 계셨나요?',
+): string {
+  let hook = String(rawTitle || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/#(?:shorts|로또|hactto|핵또)\b/gi, '')
+    .replace(/\s*\|\s*핵또[^|]*$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!hook) {
+    hook = fallbackHook;
+  }
+
+  const suffix = ` | ${seriesLabel} ${SHORTS_TITLE_HASHTAGS}`;
+  const maxHookLen = Math.max(15, 98 - suffix.length);
+  const safeHook = trimAtWordBoundary(hook, maxHookLen);
+  return `${safeHook}${suffix}`;
+}
+
 @Injectable()
 export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
@@ -443,7 +573,6 @@ ${ctx.analyzedGames
     };
 
     const {
-      seriesLabel,
       introHook,
       hashtagLine,
       defaultTags,
@@ -451,8 +580,18 @@ ${ctx.analyzedGames
       dayThemePersona,
     } = dayMetaMap[resolvedDayType];
 
+    const fallbackHook = buildTriviaCuriosityFallbackHook({
+      question: cleanQuestion,
+      categoryLabel: ctx.trivia.categoryLabel,
+      answer: ctx.trivia.answer,
+    });
+
     const fallback: ShortsScriptGenerationResult = {
-      title: `${ctx.trivia.funFactTitle} | ${seriesLabel} #Shorts`,
+      title: formatCuriosityShortsTitle(
+        fallbackHook,
+        SHORTS_SERIES_LABELS.TRIVIA,
+        fallbackHook,
+      ),
       description: [
         `[${ctx.trivia.categoryLabel}] ${ctx.trivia.funFactTitle}`,
         '',
@@ -542,7 +681,7 @@ ${SHORTS_RETENTION_HOOK_RULES}
 
 [필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
 {
-  "title": "호기심을 자극하는 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
+  "title": "25자 이내의 짧고 강렬한 호기심 유발 질문형 훅 1문장만 작성. 퀴즈 원문을 그대로 복사하거나 제조사·원리·정답(${ctx.trivia.answer})을 절대 스포일러하지 마세요. (좋은 예: '로또 추첨기의 이름을 알고 계셨나요?' / 나쁜 예: '프랑스 아카니스사의 공기 혼합 방식 추첨기 모델은...', 해시태그 및 '| 핵또' 제외)",
   "introNarration": "시청자의 스크롤을 멈추게 하는 강렬한 질문과 '정답은 잠시 후 공개됩니다!' 마무리 멘트 (60자 이내, 빈칸 기호 ㅁㅁ 및 '3초' 등 초 단위 카운트다운 언급 절대 금지)",
   "introSubtitle": "화면에 표시할 핵심 질문 자막 (45자 이내)",
   "answerNarration": "정답 공개 및 놀라운 팩트 한 줄 요약 나레이션 (60자 이내)",
@@ -564,7 +703,16 @@ ${SHORTS_RETENTION_HOOK_RULES}
       }>(prompt);
 
       if (parsed) {
-        if (parsed.title) fallback.title = parsed.title.slice(0, 95);
+        if (
+          parsed.title &&
+          !containsTriviaAnswerSpoiler(parsed.title, ctx.trivia.answer)
+        ) {
+          fallback.title = formatCuriosityShortsTitle(
+            parsed.title,
+            SHORTS_SERIES_LABELS.TRIVIA,
+            fallbackHook,
+          );
+        }
         if (parsed.introNarration)
           fallback.scenes[0].narration = sanitizeTriviaNarrationForTts(
             parsed.introNarration,
@@ -624,7 +772,10 @@ ${SHORTS_RETENTION_HOOK_RULES}
     );
 
     const fallback: ShortsScriptGenerationResult = {
-      title: `제 ${ctx.episode}회 로또 AI 추천 5조합 & 원픽 번호 전격 공개! #Shorts`,
+      title: formatCuriosityShortsTitle(
+        `제 ${ctx.episode}회 로또, AI가 마지막에 숨긴 원픽 번호는?`,
+        SHORTS_SERIES_LABELS.FRI_RECOMMEND,
+      ),
       description: [
         `제 ${ctx.episode}회 동행복권 로또 대비 핵또(Hactto) AI 알고리즘 추천 5조합!`,
         '',
@@ -666,7 +817,8 @@ ${SHORTS_RETENTION_HOOK_RULES}
         {
           id: 'fri-best-pick',
           type: 'BODY',
-          narration: `이번 주 핵또 AI의 원픽은 ${ctx.bestPickGame.label}! 지금 화면을 캡처해 두시고 일요일 당첨 결과 분석에서 함께 확인해 보세요!`,
+          narration:
+            '지금 화면을 캡처해 두시고 일요일 당첨 결과 분석에서 함께 확인해 보세요!',
           subtitle: `AI 원픽: ${ctx.bestPickGame.label} (${ctx.bestPickGame.numbers.join(' · ')}) — 화면 캡처 필수!`,
           minDurationMs: 1500,
           visualData: {
@@ -712,10 +864,10 @@ ${SHORTS_RETENTION_HOOK_RULES}
 
 [필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
 {
-  "title": "제 ${ctx.episode}회 로또 번호 추천 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
+  "title": "제 ${ctx.episode}회 로또 추천 번호를 스포일러하지 않고 마지막 AI 원픽이 궁금해지게 만드는 35자 이내 훅 (의문형·대조형·기대형 중 자연스럽게 선택, 해시태그 및 '| 핵또' 제외)",
   "introNarration": "PREMIUM 1종 + STANDARD 4종 추천 구성을 소개하며 금요일 저녁 시청자의 기대감을 끌어올리는 오프닝 나레이션 (75자 이내)",
   "introSubtitle": "오프닝 핵심 자막 (42자 이내)",
-  "bestPickNarration": "PREMIUM AI ONE-PICK 조합 선정 이유와 화면 캡처 및 일요일 결과 확인 유도 나레이션 (85자 이내)"
+  "bestPickNarration": "항상 게임 E가 원픽이므로 '이번 주 원픽은 게임 E' 같은 뻔한 소개 멘트는 제외하고, PREMIUM 조합 선정 이유 핵심과 화면 캡처·일요일 결과 확인 유도 나레이션 (80자 이내)"
 }
 `.trim();
 
@@ -728,7 +880,12 @@ ${SHORTS_RETENTION_HOOK_RULES}
       }>(prompt);
 
       if (parsed) {
-        if (parsed.title) fallback.title = parsed.title.slice(0, 95);
+        if (parsed.title) {
+          fallback.title = formatCuriosityShortsTitle(
+            parsed.title,
+            SHORTS_SERIES_LABELS.FRI_RECOMMEND,
+          );
+        }
         if (parsed.introNarration)
           fallback.scenes[0].narration = parsed.introNarration;
         if (parsed.introSubtitle)
@@ -778,7 +935,10 @@ ${SHORTS_RETENTION_HOOK_RULES}
       : '금요일 추천 5조합과 실제 당첨번호의 구간별 적중 흐름을 완벽히 복기했습니다.';
 
     const fallback: ShortsScriptGenerationResult = {
-      title: `제 ${ctx.episode}회 로또 1등 당첨번호 통계 분석 & 금요일 추천번호 적중 결과! #Shorts`,
+      title: formatCuriosityShortsTitle(
+        `제 ${ctx.episode}회 로또, AI 추천 5조합 실제 적중 결과는?`,
+        SHORTS_SERIES_LABELS.SUN_REVIEW,
+      ),
       description: [
         `제 ${ctx.episode}회 로또 실제 당첨번호: ${ctx.winningNumbers.join(', ')} + 보너스 ${ctx.bonusNumber}`,
         `- 홀짝 비율: ${ctx.oddEvenRatio} | 고저 비율: ${ctx.highLowRatio} | 총합: ${ctx.sumTotal} | AC값: ${ctx.acValue}`,
@@ -878,7 +1038,7 @@ ${SHORTS_RETENTION_HOOK_RULES}
 
 [필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
 {
-  "title": "제 ${ctx.episode}회 당첨번호 분석 및 금요일 추천번호 복기 숏츠 제목 끝에 #Shorts 포함 (60자 이내)",
+  "title": "제 ${ctx.episode}회 당첨 결과와 금요일 AI 추천 성적표를 스포일러하지 않고 확인 욕구를 자극하는 35자 이내 훅 (의문형·대조형 등 자연스러운 톤, 해시태그 및 '| 핵또' 제외)",
   "statsNarration": "이번 회차 당첨번호의 홀짝·총합·패턴 특징을 짚어주는 명쾌한 나레이션 (85자 이내)",
   "comparisonNarration": "금요일 추천 5조합과 실제 당첨번호를 비교하며 적중 번호와 아차상(±1 근접번호)의 흥미로운 포인트를 짚어주는 나레이션 (95자 이내)"
 }
@@ -892,7 +1052,12 @@ ${SHORTS_RETENTION_HOOK_RULES}
       }>(prompt);
 
       if (parsed) {
-        if (parsed.title) fallback.title = parsed.title.slice(0, 95);
+        if (parsed.title) {
+          fallback.title = formatCuriosityShortsTitle(
+            parsed.title,
+            SHORTS_SERIES_LABELS.SUN_REVIEW,
+          );
+        }
         if (parsed.statsNarration)
           fallback.scenes[1].narration = parsed.statsNarration;
         if (parsed.comparisonNarration)
@@ -925,7 +1090,10 @@ ${SHORTS_RETENTION_HOOK_RULES}
       : `날씨 당첨번호 VS AI 원픽 (${ctx.fridayOnePick.label}) — 여러분의 선택은?`;
 
     const fallback: ShortsScriptGenerationResult = {
-      title: `오늘 서울 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회) 당첨번호 공개! #Shorts`,
+      title: formatCuriosityShortsTitle(
+        `오늘 날씨와 ${similarityText}% 닮은 날, 1등 번호는?`,
+        SHORTS_SERIES_LABELS.SAT_WEATHER,
+      ),
       description: [
         `제 ${ctx.episode}회 토요일 로또 특집! 오늘 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회, ${ctx.matchedDate})`,
         `- 오늘 서울 (${ctx.todayDate}): ${ctx.todayWeather.conditionLabel} · 최저 ${ctx.todayWeather.minTemp.toFixed(1)}°C / 최고 ${ctx.todayWeather.maxTemp.toFixed(1)}°C · 습도 ${Math.round(ctx.todayWeather.avgHumidity)}%`,
@@ -1035,7 +1203,7 @@ ${SHORTS_RETENTION_HOOK_RULES}
 
 [필수 JSON 응답 스키마 (코드블록 없이 순수 JSON만 출력)]
 {
-  "title": "오늘 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회) 당첨번호 숏츠 제목 끝에 #Shorts 포함 (60자 이내, '역대 1위' 금지)",
+  "title": "오늘 날씨와 ${similarityText}% 닮은 역대 추첨일의 1등 번호가 궁금해지게 만드는 35자 이내 훅 ('역대 1위' 금지, 당첨번호 스포일러 금지, 해시태그 및 '| 핵또' 제외)",
   "hookNarration": "인사말 없이 0~2초 안에 시선을 사로잡는 날씨 유사도 훅 나레이션 (60자 이내)",
   "hookSubtitle": "오늘 날씨와 ${similarityText}% 닮은 역대 추첨일 (제 ${ctx.matchedEpisode}회) 핵심 자막 (42자 이내)",
   "weatherNarration": "오늘 서울 날씨와 제 ${ctx.matchedEpisode}회 추첨일 날씨의 유사도를 속도감 있게 비교하는 나레이션 (75자 이내)",
@@ -1055,7 +1223,12 @@ ${SHORTS_RETENTION_HOOK_RULES}
       }>(prompt);
 
       if (parsed) {
-        if (parsed.title) fallback.title = parsed.title.slice(0, 95);
+        if (parsed.title) {
+          fallback.title = formatCuriosityShortsTitle(
+            parsed.title,
+            SHORTS_SERIES_LABELS.SAT_WEATHER,
+          );
+        }
         if (parsed.hookNarration)
           fallback.scenes[0].narration = parsed.hookNarration;
         if (parsed.hookSubtitle)
