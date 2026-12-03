@@ -90,6 +90,15 @@ describe('GoogleTtsService', () => {
       ).toBe('핵또를 방문하세요.');
     });
 
+    it('normalizes TOP 3 / 탑 3 variants to natural Korean pronunciation (탑 쓰리)', () => {
+      expect(
+        normalizeTtsPronunciation('역대 추첨일 TOP 3! Top3와 탑 3 모두 공개!'),
+      ).toBe('역대 추첨일 탑 쓰리! 탑 쓰리와 탑 쓰리 모두 공개!');
+      expect(normalizeTtsPronunciation('TOP 2, TOP 5, TOP 10 확인')).toBe(
+        '탑 투, 탑 파이브, 탑 텐 확인',
+      );
+    });
+
     it('normalizes 로또 6/45 and 6/45 to 로또 and strips parenthetical annotations for natural TTS', () => {
       expect(
         normalizeTtsPronunciation('동행복권 로또 6/45 추첨 방송입니다.'),

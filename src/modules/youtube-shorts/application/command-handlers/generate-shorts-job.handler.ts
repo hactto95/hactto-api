@@ -12,8 +12,9 @@ import {
 } from '../../infrastructure/services/google-tts.service';
 import { KmaWeatherService } from '../../infrastructure/services/kma-weather.service';
 import {
+  computeTopThreeCommonNumbers,
   getWeatherConditionKoreanLabel,
-  pickBestSimilarEpisode,
+  pickTopSimilarEpisodes,
   WeatherConditionValue,
   WeatherSkyCodeValue,
 } from '../../domain/services/weather-similarity.service';
@@ -395,29 +396,56 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       }
     }
 
-    // 5. Pick best weather-similar historical episode respecting cooldown
-    const bestMatch = pickBestSimilarEpisode(
+    // 5. Pick TOP 3 weather-similar historical episodes respecting 8-week Rank-1 cooldown
+    const topRankedMatches = pickTopSimilarEpisodes(
       todayWeather,
       candidates,
       recentShownEpisodes,
+      3,
     );
 
-    if (!bestMatch) {
+    if (topRankedMatches.length === 0) {
       throw new BadRequestException(
         '오늘 날씨와 비교할 역대 추첨일 날씨 후보를 찾지 못했습니다.',
       );
     }
 
-    const matchedWinning = bestMatch.matched.winningNumber;
-    const matchedWinningNumbers = [
-      matchedWinning.lt1WnNo,
-      matchedWinning.lt2WnNo,
-      matchedWinning.lt3WnNo,
-      matchedWinning.lt4WnNo,
-      matchedWinning.lt5WnNo,
-      matchedWinning.lt6WnNo,
-    ].sort((a, b) => a - b);
-    const matchedBonusNumber = matchedWinning.ltBnsWnNo;
+    const topMatches = topRankedMatches.map((entry) => {
+      const wn = entry.matched.winningNumber;
+      const winningNumbers = [
+        wn.lt1WnNo,
+        wn.lt2WnNo,
+        wn.lt3WnNo,
+        wn.lt4WnNo,
+        wn.lt5WnNo,
+        wn.lt6WnNo,
+      ].sort((a, b) => a - b);
+
+      return {
+        rank: entry.rank,
+        episode: entry.matched.episode,
+        drawDate: entry.matched.drawDate,
+        similarityPercent: entry.similarityPercent,
+        weather: {
+          minTemp: entry.matched.minTemp,
+          maxTemp: entry.matched.maxTemp,
+          avgHumidity: entry.matched.avgHumidity,
+          conditionLabel: getWeatherConditionKoreanLabel(
+            entry.matched.condition,
+          ),
+          skyCode: entry.matched.skyCode,
+        },
+        winningNumbers,
+        bonusNumber: wn.ltBnsWnNo,
+      };
+    });
+
+    const bestMatch = topRankedMatches[0];
+    const matchedWinningNumbers = topMatches[0].winningNumbers;
+    const matchedBonusNumber = topMatches[0].bonusNumber;
+    const topThreeCommonNumbers = computeTopThreeCommonNumbers(
+      topMatches.map((m) => m.winningNumbers),
+    );
 
     // 6. Load Friday's AI ONE-PICK for targetEpisode (with fallback generation)
     const fridayJob = await prisma.youtubeShortsJob.findFirst({
@@ -564,6 +592,8 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       matchedBonusNumber,
       fridayOnePick,
       overlappingNumbers,
+      topMatches,
+      topThreeCommonNumbers,
     };
 
     // 9. Generate Gemini script and synthesize TTS

@@ -312,3 +312,101 @@ export function pickBestSimilarEpisode<
     rank: 1,
   };
 }
+
+export interface RankedSimilarEpisode<T> {
+  matched: T;
+  similarityPercent: number;
+  rank: number;
+}
+
+/**
+ * Rank candidates by weather similarity and select TOP N (default 3) episodes.
+ *
+ * Pre-filters out recently shown Rank-1 episodes (8-week cooldown) BEFORE taking TOP N,
+ * guaranteeing strict monotonic similarity order (Rank 1 >= Rank 2 >= Rank 3) with no
+ * rank inversion. If fewer than `count` unshown candidates exist, pads from the remaining
+ * ranked pool and re-sorts descending by similarity.
+ */
+export function pickTopSimilarEpisodes<
+  T extends WeatherFeatureVector & { episode: number },
+>(
+  target: WeatherFeatureVector,
+  candidates: T[],
+  recentShownEpisodes: number[] = [],
+  count = 3,
+): RankedSimilarEpisode<T>[] {
+  if (candidates.length === 0 || count <= 0) {
+    return [];
+  }
+
+  const ranked = candidates
+    .map((candidate) => ({
+      candidate,
+      similarityPercent: computeWeatherSimilarity(target, candidate),
+    }))
+    .sort((a, b) => {
+      if (b.similarityPercent !== a.similarityPercent) {
+        return b.similarityPercent - a.similarityPercent;
+      }
+      return b.candidate.episode - a.candidate.episode;
+    });
+
+  const recentSet = new Set(recentShownEpisodes);
+  const eligible = ranked.filter(
+    (item) => !recentSet.has(item.candidate.episode),
+  );
+
+  const selected = eligible.slice(0, count);
+
+  if (selected.length < count) {
+    const selectedEpisodes = new Set(selected.map((s) => s.candidate.episode));
+    for (const item of ranked) {
+      if (selected.length >= count) {
+        break;
+      }
+      if (!selectedEpisodes.has(item.candidate.episode)) {
+        selected.push(item);
+        selectedEpisodes.add(item.candidate.episode);
+      }
+    }
+
+    selected.sort((a, b) => {
+      if (b.similarityPercent !== a.similarityPercent) {
+        return b.similarityPercent - a.similarityPercent;
+      }
+      return b.candidate.episode - a.candidate.episode;
+    });
+  }
+
+  return selected.map((item, idx) => ({
+    matched: item.candidate,
+    similarityPercent: item.similarityPercent,
+    rank: idx + 1,
+  }));
+}
+
+/**
+ * Compute numbers that appear in 2 or more episodes among the TOP 3 weather-matched
+ * winning number sets (main 6 balls). Sorted by frequency descending, then number ascending.
+ */
+export function computeTopThreeCommonNumbers(
+  winningNumberSets: number[][],
+): Array<{ number: number; count: number }> {
+  const freq = new Map<number, number>();
+  for (const set of winningNumberSets) {
+    const uniqueInEpisode = new Set(set);
+    for (const num of uniqueInEpisode) {
+      freq.set(num, (freq.get(num) || 0) + 1);
+    }
+  }
+
+  return Array.from(freq.entries())
+    .filter(([, count]) => count >= 2)
+    .map(([number, count]) => ({ number, count }))
+    .sort((a, b) => {
+      if (b.count !== a.count) {
+        return b.count - a.count;
+      }
+      return a.number - b.number;
+    });
+}

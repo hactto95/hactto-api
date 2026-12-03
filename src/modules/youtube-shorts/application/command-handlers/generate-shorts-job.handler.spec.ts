@@ -657,6 +657,29 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
         },
       },
       {
+        episode: 780,
+        drawDate: '2017-11-11',
+        avgTemp: 2.5,
+        minTemp: -1.5,
+        maxTemp: 6.8,
+        precipitation: 0,
+        avgHumidity: 56,
+        avgWindSpeed: 2.6,
+        skyCode: 'PARTLY_CLOUDY',
+        condition: 'CLOUDY',
+        winningNumber: {
+          episode: 780,
+          isDrawn: true,
+          lt1WnNo: 5,
+          lt2WnNo: 14,
+          lt3WnNo: 20,
+          lt4WnNo: 31,
+          lt5WnNo: 39,
+          lt6WnNo: 44,
+          ltBnsWnNo: 11,
+        },
+      },
+      {
         episode: 700,
         drawDate: '2016-04-30',
         avgTemp: 18.0,
@@ -751,15 +774,25 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
       overlappingNumbers: [14, 39],
     });
     expect(manifest.weather.similarityPercent).toBeGreaterThan(95);
+    expect(manifest.weather.topMatches).toHaveLength(3);
+    expect(manifest.weather.topMatches[0].episode).toBe(842);
+    expect(
+      manifest.weather.topMatches[0].similarityPercent,
+    ).toBeGreaterThanOrEqual(manifest.weather.topMatches[1].similarityPercent);
+    expect(
+      manifest.weather.topMatches[1].similarityPercent,
+    ).toBeGreaterThanOrEqual(manifest.weather.topMatches[2].similarityPercent);
+    expect(Array.isArray(manifest.weather.topThreeCommonNumbers)).toBe(true);
     expect(manifest.scenes.map((s: any) => s.id)).toEqual([
       'scene-weekly-intro',
       'sat-hook',
-      'sat-weather',
-      'sat-reveal',
+      'sat-rank3',
+      'sat-rank2',
+      'sat-rank1',
       'sat-versus',
       'scene-outro',
     ]);
-    expect(manifest.scenes[5].durationInFrames).toBeGreaterThanOrEqual(60);
+    expect(manifest.scenes[6].durationInFrames).toBeGreaterThanOrEqual(60);
   });
 
   it('throws clear BadRequestException for SAT_WEATHER when episode_weather table is empty', async () => {
