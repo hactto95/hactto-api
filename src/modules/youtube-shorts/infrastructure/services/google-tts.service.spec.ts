@@ -3,6 +3,9 @@ import {
   HACTTO_OUTRO_FRAMES,
   HACTTO_OUTRO_NARRATION,
   HACTTO_OUTRO_SUBTITLE,
+  HACTTO_WEEKLY_INTRO_DURATION_MS,
+  HACTTO_WEEKLY_INTRO_FRAMES,
+  HACTTO_WEEKLY_INTRO_ID,
   SCENE_GAP_BUFFER_MS,
   normalizeTtsPronunciation,
 } from './google-tts.service';
@@ -86,6 +89,21 @@ describe('GoogleTtsService', () => {
         normalizeTtsPronunciation('https://www.hactto.com 을 방문하세요.'),
       ).toBe('핵또를 방문하세요.');
     });
+
+    it('normalizes 로또 6/45 and 6/45 to 로또 and strips parenthetical annotations for natural TTS', () => {
+      expect(
+        normalizeTtsPronunciation('동행복권 로또 6/45 추첨 방송입니다.'),
+      ).toBe('동행복권 로또 추첨 방송입니다.');
+      expect(
+        normalizeTtsPronunciation('로또 6/45는 매주 토요일에 추첨합니다.'),
+      ).toBe('로또는 매주 토요일에 추첨합니다.');
+      expect(
+        normalizeTtsPronunciation('6/45 로또(lotto)와 비너스(Venus) 추첨기!'),
+      ).toBe('로또와 비너스 추첨기!');
+      expect(
+        normalizeTtsPronunciation('핵또(Hactto)는 스마트합니다 (참고용).'),
+      ).toBe('핵또는 스마트합니다.');
+    });
   });
 
   describe('parseMp3DurationMs', () => {
@@ -106,7 +124,7 @@ describe('GoogleTtsService', () => {
     });
   });
 
-  it('appends the 2.0-second minimum (60 frames) hactto.com promo outro when missing and computes deterministic scene frame offsets', async () => {
+  it('prepends the 1.2s silent weekly intro and appends the 2.0s promo outro with deterministic frame offsets', async () => {
     const result = await service.synthesizeScenes([
       {
         id: 'tue-intro',
@@ -125,16 +143,29 @@ describe('GoogleTtsService', () => {
       },
     ]);
 
-    expect(result.scenes).toHaveLength(3);
-    expect(result.scenes[0].startFrame).toBe(0);
-    // tue-intro must include at least speechDurationFrames + 90 frames (3 seconds countdown hold)
-    expect(result.scenes[0].postSpeechHoldMs).toBe(3000);
-    expect(result.scenes[0].durationInFrames).toBeGreaterThanOrEqual(
-      result.scenes[0].speechDurationFrames + 90,
-    );
-    expect(result.scenes[1].startFrame).toBe(result.scenes[0].durationInFrames);
+    expect(result.scenes).toHaveLength(4);
 
-    const outro = result.scenes[2];
+    // 0: 1.2s silent weekly schedule intro (36 frames @ 30fps)
+    const weeklyIntro = result.scenes[0];
+    expect(weeklyIntro.id).toBe(HACTTO_WEEKLY_INTRO_ID);
+    expect(weeklyIntro.visualData?.phase).toBe('WEEKLY_INTRO');
+    expect(weeklyIntro.startFrame).toBe(0);
+    expect(weeklyIntro.audioBase64).toBe('');
+    expect(weeklyIntro.speechDurationMs).toBe(0);
+    expect(weeklyIntro.durationInFrames).toBe(HACTTO_WEEKLY_INTRO_FRAMES);
+    expect(weeklyIntro.durationMs).toBe(HACTTO_WEEKLY_INTRO_DURATION_MS);
+
+    // 1: tue-intro shifted by weeklyIntro frames, preserving 3s countdown hold
+    expect(result.scenes[1].startFrame).toBe(HACTTO_WEEKLY_INTRO_FRAMES);
+    expect(result.scenes[1].postSpeechHoldMs).toBe(3000);
+    expect(result.scenes[1].durationInFrames).toBeGreaterThanOrEqual(
+      result.scenes[1].speechDurationFrames + 90,
+    );
+    expect(result.scenes[2].startFrame).toBe(
+      weeklyIntro.durationInFrames + result.scenes[1].durationInFrames,
+    );
+
+    const outro = result.scenes[3];
     expect(outro.type).toBe('OUTRO');
     expect(outro.narration).toBe(HACTTO_OUTRO_NARRATION);
     expect(outro.narration).toBe('핵또닷컴에서 무료로 확인하세요!');
@@ -146,10 +177,51 @@ describe('GoogleTtsService', () => {
     expect(HACTTO_OUTRO_FRAMES).toBe(60);
     expect(outro.durationInFrames).toBeGreaterThanOrEqual(HACTTO_OUTRO_FRAMES);
     expect(result.totalFrames).toBe(
-      result.scenes[0].durationInFrames +
+      weeklyIntro.durationInFrames +
         result.scenes[1].durationInFrames +
+        result.scenes[2].durationInFrames +
         outro.durationInFrames,
     );
+  });
+
+  it('skips weekly intro when ENABLE_SHORTS_WEEKLY_INTRO kill switch is set to false', async () => {
+    process.env.ENABLE_SHORTS_WEEKLY_INTRO = 'false';
+    const result = await service.synthesizeScenes([
+      {
+        id: 'body-1',
+        type: 'BODY',
+        narration: '본문 테스트입니다.',
+        subtitle: '본문 테스트',
+      },
+    ]);
+
+    expect(result.scenes).toHaveLength(2);
+    expect(result.scenes[0].id).toBe('body-1');
+    expect(result.scenes[0].startFrame).toBe(0);
+    expect(result.scenes[1].type).toBe('OUTRO');
+  });
+
+  it('does not invoke Google TTS API for silent visual-only scenes', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock;
+
+    const scene = await service.synthesizeSingleScene(
+      {
+        id: HACTTO_WEEKLY_INTRO_ID,
+        type: 'INTRO',
+        narration: '',
+        subtitle: '핵또 주간 로또 숏츠',
+        minDurationMs: HACTTO_WEEKLY_INTRO_DURATION_MS,
+        visualData: { phase: 'WEEKLY_INTRO' },
+      },
+      'ko-KR-Neural2-C',
+      'test-api-key',
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(scene.audioBase64).toBe('');
+    expect(scene.durationInFrames).toBe(60);
+    expect(scene.durationMs).toBe(2000);
   });
 
   describe('synthesizeSingleScene with parsed MP3 audio', () => {

@@ -25,12 +25,21 @@ export interface SynthesizedShortsAudioResult {
   totalDurationMs: number;
 }
 
+export const HACTTO_WEEKLY_INTRO_ID = 'scene-weekly-intro';
+export const HACTTO_WEEKLY_INTRO_DURATION_MS = 2000; // 2.0 seconds @ 30fps
+export const HACTTO_WEEKLY_INTRO_FRAMES = 60;
+export const HACTTO_WEEKLY_INTRO_SUBTITLE = '핵또 주간 로또 숏츠';
+
 export const HACTTO_OUTRO_NARRATION = '핵또닷컴에서 무료로 확인하세요!';
 export const HACTTO_OUTRO_SUBTITLE =
   '무료 AI 로또 분석 · 지금 hactto.com 검색!';
 export const HACTTO_OUTRO_FRAMES = 60; // 2.0 seconds @ 30fps minimum
 export const SCENE_GAP_BUFFER_MS = 500;
 export const SHORTS_FPS = 30;
+
+export function isShortsWeeklyIntroEnabled(): boolean {
+  return process.env.ENABLE_SHORTS_WEEKLY_INTRO !== 'false';
+}
 
 const MPEG1_LAYER3_BITRATES = [
   0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
@@ -43,20 +52,32 @@ const MPEG2_SAMPLE_RATES = [22050, 24000, 16000];
 const MPEG25_SAMPLE_RATES = [11025, 12000, 8000];
 
 export function normalizeTtsPronunciation(text: string): string {
-  return String(text || '')
-    .replace(
-      /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*을(?=\s|[.,!?~]|$)/gi,
-      '핵또를',
-    )
-    .replace(
-      /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*은(?=\s|[.,!?~]|$)/gi,
-      '핵또는',
-    )
-    .replace(
-      /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*이(?=\s|[.,!?~]|$)/gi,
-      '핵또가',
-    )
-    .replace(/(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?/gi, '핵또');
+  return (
+    String(text || '')
+      // 괄호 안 영문/부연 표기(예: 로또(lotto), 비너스(Venus), 핵또(Hactto))는 TTS 발화에서 제외
+      .replace(/\([^()]*\)/g, '')
+      .replace(/（[^（）]*）/g, '')
+      // "로또 6/45" 또는 "6/45"는 분수("45분의 6")나 "육사오" 대신 자연스럽게 "로또"로 발음
+      .replace(/로또\s*6\s*\/\s*45(?=[^\d]|$)/g, '로또')
+      .replace(/(^|[^\d])6\s*\/\s*45\s*로또/g, '$1로또')
+      .replace(/(^|[^\d])6\s*\/\s*45(?=[^\d]|$)/g, '$1로또')
+      .replace(
+        /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*을(?=\s|[.,!?~]|$)/gi,
+        '핵또를',
+      )
+      .replace(
+        /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*은(?=\s|[.,!?~]|$)/gi,
+        '핵또는',
+      )
+      .replace(
+        /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*이(?=\s|[.,!?~]|$)/gi,
+        '핵또가',
+      )
+      .replace(/(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?/gi, '핵또')
+      .replace(/\s+([.,!?~])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+  );
 }
 
 @Injectable()
@@ -77,6 +98,23 @@ export class GoogleTtsService {
     const voiceName = process.env.GOOGLE_TTS_VOICE_NAME || 'ko-KR-Neural2-C';
 
     const normalizedScenes: ShortsSceneInput[] = [...inputScenes];
+    const hasWeeklyIntro = normalizedScenes.some(
+      (s) =>
+        s.id === HACTTO_WEEKLY_INTRO_ID ||
+        s.visualData?.phase === 'WEEKLY_INTRO',
+    );
+    if (isShortsWeeklyIntroEnabled() && !hasWeeklyIntro) {
+      normalizedScenes.unshift({
+        id: HACTTO_WEEKLY_INTRO_ID,
+        type: 'INTRO',
+        narration: '',
+        subtitle: HACTTO_WEEKLY_INTRO_SUBTITLE,
+        minDurationMs: HACTTO_WEEKLY_INTRO_DURATION_MS,
+        postSpeechHoldMs: 0,
+        visualData: { phase: 'WEEKLY_INTRO' },
+      });
+    }
+
     const hasOutro = normalizedScenes.some((s) => s.type === 'OUTRO');
     if (!hasOutro) {
       normalizedScenes.push({
@@ -117,6 +155,25 @@ export class GoogleTtsService {
     apiKey = process.env.GOOGLE_TTS_API_KEY || process.env.GEMINI_API_KEY || '',
     startFrame = 0,
   ): Promise<SynthesizedSceneManifest> {
+    // 무음 비주얼 전용 씬(예: 1.2초 주간 스케줄 인트로)은 TTS 호출 없이 정확한 프레임 길이만 산출
+    if (!(scene.narration || '').trim()) {
+      const silentMs = Math.max(
+        scene.minDurationMs ?? HACTTO_WEEKLY_INTRO_DURATION_MS,
+        300,
+      );
+      const durationInFrames = Math.ceil((silentMs / 1000) * SHORTS_FPS);
+      return {
+        ...scene,
+        postSpeechHoldMs: 0,
+        audioBase64: '',
+        speechDurationMs: 0,
+        speechDurationFrames: 0,
+        durationMs: Math.round((durationInFrames / SHORTS_FPS) * 1000),
+        durationInFrames,
+        startFrame,
+      };
+    }
+
     let audioBase64 = '';
     let estimatedSpeechMs = this.estimateKoreanSpeechDurationMs(
       scene.narration,
