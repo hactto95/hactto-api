@@ -292,7 +292,7 @@ describe('GeminiService', () => {
       assertShortsScenePacingAndOutro(result.scenes);
     });
 
-    it('generateSaturdayWeatherShorts builds 5 retention scenes with exact phases, honest copy, and 2000ms OUTRO', async () => {
+    it('generateSaturdayWeatherShorts builds 3rd -> 2nd -> 1st countdown scenes with honest copy, common numbers, and 2000ms OUTRO', async () => {
       const result = await service.generateSaturdayWeatherShorts({
         episode: 1151,
         todayDate: '2025-01-18',
@@ -321,14 +321,67 @@ describe('GeminiService', () => {
           tier: 'PREMIUM',
         },
         overlappingNumbers: [7, 21],
+        topMatches: [
+          {
+            rank: 1,
+            episode: 842,
+            drawDate: '2019-01-19',
+            similarityPercent: 98.4,
+            weather: {
+              minTemp: -3.0,
+              maxTemp: 4.8,
+              avgHumidity: 50,
+              conditionLabel: '맑음',
+              skyCode: 'CLEAR',
+            },
+            winningNumbers: [7, 14, 21, 28, 35, 42],
+            bonusNumber: 9,
+          },
+          {
+            rank: 2,
+            episode: 710,
+            drawDate: '2016-07-09',
+            similarityPercent: 95.1,
+            weather: {
+              minTemp: -2.5,
+              maxTemp: 5.2,
+              avgHumidity: 55,
+              conditionLabel: '맑음',
+              skyCode: 'CLEAR',
+            },
+            winningNumbers: [3, 7, 18, 28, 33, 41],
+            bonusNumber: 12,
+          },
+          {
+            rank: 3,
+            episode: 605,
+            drawDate: '2014-07-05',
+            similarityPercent: 92.6,
+            weather: {
+              minTemp: -2.0,
+              maxTemp: 5.9,
+              avgHumidity: 58,
+              conditionLabel: '흐림',
+              skyCode: 'PARTLY_CLOUDY',
+            },
+            winningNumbers: [5, 7, 14, 24, 30, 40],
+            bonusNumber: 11,
+          },
+        ],
+        topThreeCommonNumbers: [
+          { number: 7, count: 3 },
+          { number: 14, count: 2 },
+          { number: 28, count: 2 },
+        ],
       });
 
       assertShortsScenePacingAndOutro(result.scenes);
-      expect(result.scenes).toHaveLength(5);
+      expect(result.scenes).toHaveLength(6);
       expect(result.scenes.map((s) => s.id)).toEqual([
         'sat-hook',
-        'sat-weather',
-        'sat-reveal',
+        'sat-rank3',
+        'sat-rank2',
+        'sat-rank1',
         'sat-versus',
         'scene-outro',
       ]);
@@ -337,21 +390,25 @@ describe('GeminiService', () => {
         'BODY',
         'BODY',
         'BODY',
+        'BODY',
         'OUTRO',
       ]);
       expect(result.scenes.map((s) => s.visualData?.phase)).toEqual([
         'HOOK',
-        'WEATHER_MATCH',
-        'WINNING_REVEAL',
+        'RANK_3_REVEAL',
+        'RANK_2_REVEAL',
+        'RANK_1_SPOTLIGHT',
         'VERSUS_ONE_PICK',
         'OUTRO',
       ]);
-      expect(result.scenes[0].subtitle).toContain(
-        '오늘 날씨와 98.4% 닮은 역대 추첨일 (제 842회)',
-      );
+      expect(result.scenes[0].subtitle).toContain('TOP 3');
+      expect(result.scenes[1].subtitle).toContain('3위 · 제 605회');
+      expect(result.scenes[2].subtitle).toContain('2위 · 제 710회');
+      expect(result.scenes[3].subtitle).toContain('1위 · 제 842회');
       expect(result.title).not.toContain('역대 1위');
       expect(result.scenes[0].narration).not.toContain('안녕하세요');
-      expect(result.scenes[3].narration).toContain('7, 21');
+      expect(result.scenes[4].narration).toContain('7, 21');
+      expect(result.description).toContain('TOP 3 공통 출현 번호');
     });
 
     it('formats curiosity-gap shorts titles with unified hashtags and blocks trivia spoilers', async () => {
