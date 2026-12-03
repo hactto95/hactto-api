@@ -81,6 +81,7 @@ export class InfraHonRepository implements IHonRepository {
       data: {
         userId: event.userId,
         type: event.type,
+        featureCode: event.featureCode ?? null,
         amount: event.amount,
         freeAmount: event.freeAmount,
         paidAmount: event.paidAmount,
@@ -94,6 +95,21 @@ export class InfraHonRepository implements IHonRepository {
     return prisma.honEvent.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async countUserEventsByFeatureCode(
+    userId: string,
+    featureCode: string,
+    since?: Date,
+  ): Promise<number> {
+    return prisma.honEvent.count({
+      where: {
+        userId,
+        type: 'DEDUCT',
+        featureCode,
+        ...(since ? { createdAt: { gte: since } } : {}),
+      },
     });
   }
 }

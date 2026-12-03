@@ -61,6 +61,15 @@ export function normalizeTtsPronunciation(text: string): string {
       .replace(/로또\s*6\s*\/\s*45(?=[^\d]|$)/g, '로또')
       .replace(/(^|[^\d])6\s*\/\s*45\s*로또/g, '$1로또')
       .replace(/(^|[^\d])6\s*\/\s*45(?=[^\d]|$)/g, '$1로또')
+      // "TOP 3" / "탑 3" 등이 "탑 삼"으로 읽히지 않도록 한국어 자연 발음("탑 쓰리" 등)으로 치환
+      .replace(/\btop\s*3(?=[^\d]|$)/gi, '탑 쓰리')
+      .replace(/(^|[^\w가-힣])탑\s*3(?=[^\d]|$)/g, '$1탑 쓰리')
+      .replace(/\btop\s*2(?=[^\d]|$)/gi, '탑 투')
+      .replace(/(^|[^\w가-힣])탑\s*2(?=[^\d]|$)/g, '$1탑 투')
+      .replace(/\btop\s*5(?=[^\d]|$)/gi, '탑 파이브')
+      .replace(/(^|[^\w가-힣])탑\s*5(?=[^\d]|$)/g, '$1탑 파이브')
+      .replace(/\btop\s*10(?=[^\d]|$)/gi, '탑 텐')
+      .replace(/(^|[^\w가-힣])탑\s*10(?=[^\d]|$)/g, '$1탑 텐')
       .replace(
         /(?:https?:\/\/)?(?:www\.)?hactto(?:\.com)?\s*을(?=\s|[.,!?~]|$)/gi,
         '핵또를',

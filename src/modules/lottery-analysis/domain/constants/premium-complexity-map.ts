@@ -3,31 +3,31 @@ import { PremiumType } from '../enums/premium-type';
 
 export const PremiumComplexityMap: Record<PremiumType, AlgorithmMetadata> = {
   [PremiumType.MUTUAL_INFORMATION_PREMIUM]: {
-    complexity: 10,
+    complexity: 5,
     tier: 'PREMIUM',
   },
   [PremiumType.BAYESIAN_PREMIUM]: {
-    complexity: 12,
+    complexity: 7,
     tier: 'PREMIUM',
   },
   [PremiumType.GRAPH_NETWORK_PREMIUM]: {
-    complexity: 12,
+    complexity: 8,
     tier: 'PREMIUM',
   },
   [PremiumType.SPECTRAL_PREMIUM]: {
-    complexity: 15,
+    complexity: 10,
     tier: 'PREMIUM',
   },
   [PremiumType.EVOLUTIONARY_PREMIUM]: {
-    complexity: 15,
+    complexity: 11,
     tier: 'PREMIUM',
   },
   [PremiumType.MCMC_PREMIUM]: {
-    complexity: 20,
+    complexity: 13,
     tier: 'PREMIUM',
   },
   [PremiumType.ENSEMBLE_PREMIUM]: {
-    complexity: 30,
+    complexity: 15,
     tier: 'PREMIUM',
   },
 };

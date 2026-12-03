@@ -1,6 +1,7 @@
 import {
   WeatherFeatureVector,
   classifyWeatherCondition,
+  computeTopThreeCommonNumbers,
   computeWeatherSimilarity,
   drawDateToEpisode,
   episodeToDrawDate,
@@ -8,6 +9,7 @@ import {
   mapCloudCoverToSkyCode,
   mapForecastSkyNumberToSkyCode,
   pickBestSimilarEpisode,
+  pickTopSimilarEpisodes,
 } from './weather-similarity.service';
 
 describe('weather-similarity.service', () => {
@@ -206,6 +208,71 @@ describe('weather-similarity.service', () => {
       expect(result?.matched.episode).toBe(500);
       expect(result?.rank).toBe(1);
       expect(result?.similarityPercent).toBe(100);
+    });
+  });
+
+  describe('pickTopSimilarEpisodes & computeTopThreeCommonNumbers', () => {
+    const target: WeatherFeatureVector = {
+      avgTemp: 20,
+      minTemp: 15,
+      maxTemp: 25,
+      precipitation: 0,
+      avgHumidity: 55,
+      avgWindSpeed: 2.0,
+      skyCode: 'CLEAR',
+      condition: 'CLEAR',
+    };
+
+    const candidates: Array<WeatherFeatureVector & { episode: number }> = [
+      { ...target, episode: 500 }, // 100.0%
+      { ...target, maxTemp: 26, episode: 400 },
+      { ...target, maxTemp: 27, episode: 300 },
+      { ...target, maxTemp: 28, episode: 200 },
+      { ...target, maxTemp: 29, episode: 100 },
+    ];
+
+    it('pre-filters 8-week cooldown episodes and guarantees strict monotonic TOP 3 order (Rank 1 >= Rank 2 >= Rank 3)', () => {
+      const top3 = pickTopSimilarEpisodes(target, candidates, [500], 3);
+      expect(top3).toHaveLength(3);
+      expect(top3.map((x) => x.matched.episode)).toEqual([400, 300, 200]);
+      expect(top3.map((x) => x.rank)).toEqual([1, 2, 3]);
+      expect(top3[0].similarityPercent).toBeGreaterThanOrEqual(
+        top3[1].similarityPercent,
+      );
+      expect(top3[1].similarityPercent).toBeGreaterThanOrEqual(
+        top3[2].similarityPercent,
+      );
+    });
+
+    it('pads from remaining pool and preserves monotonic order when unshown candidates < 3', () => {
+      const top3 = pickTopSimilarEpisodes(
+        target,
+        candidates.slice(0, 3),
+        [500, 400],
+        3,
+      );
+      expect(top3).toHaveLength(3);
+      expect(top3[0].similarityPercent).toBeGreaterThanOrEqual(
+        top3[1].similarityPercent,
+      );
+      expect(top3[1].similarityPercent).toBeGreaterThanOrEqual(
+        top3[2].similarityPercent,
+      );
+    });
+
+    it('computes numbers appearing in 2 or more TOP 3 episodes sorted by count desc then number asc', () => {
+      const common = computeTopThreeCommonNumbers([
+        [3, 7, 14, 21, 35, 42],
+        [7, 14, 19, 25, 35, 44],
+        [1, 7, 19, 28, 33, 42],
+      ]);
+      expect(common).toEqual([
+        { number: 7, count: 3 },
+        { number: 14, count: 2 },
+        { number: 19, count: 2 },
+        { number: 35, count: 2 },
+        { number: 42, count: 2 },
+      ]);
     });
   });
 });
