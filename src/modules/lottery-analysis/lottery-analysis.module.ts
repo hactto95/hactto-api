@@ -25,6 +25,8 @@ import { InfraWinningNumberAnalysisRepository } from './infrastructure/adapters/
 import { UserModule } from '../user/user.module';
 import { AuthModule } from '../auth/auth.module';
 import { PremiumAccessPolicy } from './application/services/premium-access.policy';
+import { PremiumSlipAnalysisService } from './application/services/premium-slip-analysis.service';
+import { PremiumSlipAnalysisController } from './presentation/premium-slip-analysis.controller';
 
 @Module({
   imports: [CqrsModule, WinningNumberModule, UserModule, AuthModule],
@@ -33,9 +35,11 @@ import { PremiumAccessPolicy } from './application/services/premium-access.polic
     PersonalWeightController,
     AnalysisController,
     LotteryDrawController,
+    PremiumSlipAnalysisController,
   ],
   providers: [
     PremiumAccessPolicy,
+    PremiumSlipAnalysisService,
     {
       provide: PREDICTION_REPOSITORY_TOKEN,
       useClass: InfraPredictionRepository,

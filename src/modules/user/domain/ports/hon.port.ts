@@ -23,6 +23,7 @@ export interface HonEventData {
   id?: number;
   userId: string;
   type: string;
+  featureCode?: string | null;
   amount: number;
   freeAmount: number;
   paidAmount: number;
@@ -66,4 +67,13 @@ export interface IHonRepository {
    * 방문자의 혼(Hon) 이벤트 기록들을 가져옵니다.
    */
   getHonEvents(userId: string): Promise<HonEventData[]>;
+
+  /**
+   * 특정 기능 코드(featureCode)로 차감된 이벤트 횟수를 기간(since) 이후로 집계합니다.
+   */
+  countUserEventsByFeatureCode(
+    userId: string,
+    featureCode: string,
+    since?: Date,
+  ): Promise<number>;
 }

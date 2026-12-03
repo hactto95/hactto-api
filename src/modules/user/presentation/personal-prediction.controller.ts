@@ -38,6 +38,9 @@ export class PersonalPredictionController {
       userId,
       dto.episode,
       dto.prediction,
+      Boolean(dto.isPremium),
+      dto.geometry ?? null,
+      dto.insight ?? null,
     );
     await this.commandBus.execute<SavePersonalPredictionCommand, void>(command);
   }

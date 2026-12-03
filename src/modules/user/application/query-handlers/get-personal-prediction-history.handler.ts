@@ -101,6 +101,9 @@ export class GetPersonalPredictionHistoryHandler implements IQueryHandler<GetPer
           episode: prediction.episode,
           numbers: predictedNumbers,
           matchResult,
+          isPremium: Boolean(analysis?.isPremium),
+          geometry: analysis?.premiumGeometry ?? null,
+          insight: analysis?.premiumInsight ?? null,
           analysis: analysis
             ? {
                 id: analysis.id,

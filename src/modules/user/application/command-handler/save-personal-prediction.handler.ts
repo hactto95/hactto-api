@@ -39,6 +39,9 @@ export class SavePersonalPredictionHandler implements ICommandHandler<SavePerson
       0,
       command.prediction,
       temperatures,
+      command.isPremium,
+      command.geometry,
+      command.insight,
     );
 
     const predictionEntity = new DomainPersonalPrediction(
