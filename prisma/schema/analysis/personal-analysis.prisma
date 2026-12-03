@@ -34,8 +34,11 @@ model PersonalAnalysis {
   win1          Int // 1등 횟수
   win2          Int // 2등 횟수
   win3          Int // 3등 횟수
-  win4          Int // 4등 횟수
-  win5          Int // 5등 횟수
+  win4            Int     // 4등 횟수
+  win5            Int     // 5등 횟수
+  isPremium       Boolean @default(false) @map("is_premium")
+  premiumGeometry String? @db.Text @map("premium_geometry")
+  premiumInsight  String? @db.Text @map("premium_insight")
 
   personalPrediction PersonalPrediction @relation(fields: [id], references: [id])
 

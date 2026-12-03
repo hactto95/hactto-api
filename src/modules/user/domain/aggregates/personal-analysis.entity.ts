@@ -40,6 +40,9 @@ export class DomainPersonalAnalysis {
   public readonly win4: number;
   public readonly win5: number;
   public readonly temperatures?: Record<number, 'HOT' | 'WARM' | 'COLD'>;
+  public readonly isPremium: boolean;
+  public readonly premiumGeometry?: Record<string, any> | null;
+  public readonly premiumInsight?: Record<string, any> | null;
 
   constructor(
     id: number,
@@ -79,6 +82,9 @@ export class DomainPersonalAnalysis {
     win4: number,
     win5: number,
     temperatures?: Record<number, 'HOT' | 'WARM' | 'COLD'>,
+    isPremium: boolean = false,
+    premiumGeometry?: Record<string, any> | null,
+    premiumInsight?: Record<string, any> | null,
   ) {
     this.id = id;
     this.sum = sum;
@@ -117,6 +123,9 @@ export class DomainPersonalAnalysis {
     this.win4 = win4;
     this.win5 = win5;
     this.temperatures = temperatures;
+    this.isPremium = isPremium;
+    this.premiumGeometry = premiumGeometry ?? null;
+    this.premiumInsight = premiumInsight ?? null;
   }
 
   static async create(
@@ -124,6 +133,9 @@ export class DomainPersonalAnalysis {
     id: number,
     personalPrediction: number[],
     temperatures?: Record<number, 'HOT' | 'WARM' | 'COLD'>,
+    isPremium: boolean = false,
+    premiumGeometry?: Record<string, any> | null,
+    premiumInsight?: Record<string, any> | null,
   ): Promise<DomainPersonalAnalysis> {
     const { even, odd } = LotteryAnalyzer.countEvenOdd(personalPrediction);
     const { low, high } = LotteryAnalyzer.countLowHigh(personalPrediction);
@@ -191,6 +203,9 @@ export class DomainPersonalAnalysis {
       await LotteryAnalyzer.countByRank(repository, personalPrediction, 4),
       await LotteryAnalyzer.countByRank(repository, personalPrediction, 5),
       temperatures,
+      isPremium,
+      premiumGeometry,
+      premiumInsight,
     );
   }
 }

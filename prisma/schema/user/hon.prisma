@@ -35,6 +35,7 @@ model HonEvent {
   id          Int      @id @default(autoincrement())
   userId      String   @map("user_id")
   type        String   @map("type") // CHARGE, DEDUCT, ADMIN_PROVISION, REFUND_RECOVERY 등
+  featureCode String?  @map("feature_code") // PREMIUM_SLIP_ANALYSIS 등 시스템 기능 식별 코드
   amount      Int      @map("amount") // 변동량 (양수/음수)
   freeAmount  Int      @default(0) @map("free_amount") // 이벤트/무료 혼 변동량
   paidAmount  Int      @default(0) @map("paid_amount") // 결제/유료 혼 변동량
@@ -45,6 +46,7 @@ model HonEvent {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([userId, featureCode, createdAt])
   @@map("hon_event")
 }
 

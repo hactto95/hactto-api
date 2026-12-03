@@ -41,6 +41,10 @@ export class InfraPersonalAnalysisMapper {
       raw.win3,
       raw.win4,
       raw.win5,
+      undefined,
+      Boolean(raw.isPremium),
+      raw.premiumGeometry ? JSON.parse(raw.premiumGeometry) : null,
+      raw.premiumInsight ? JSON.parse(raw.premiumInsight) : null,
     );
   }
 
@@ -82,6 +86,13 @@ export class InfraPersonalAnalysisMapper {
       win3: entity.win3,
       win4: entity.win4,
       win5: entity.win5,
+      isPremium: Boolean(entity.isPremium),
+      premiumGeometry: entity.premiumGeometry
+        ? JSON.stringify(entity.premiumGeometry)
+        : null,
+      premiumInsight: entity.premiumInsight
+        ? JSON.stringify(entity.premiumInsight)
+        : null,
     };
   }
 }

@@ -186,11 +186,24 @@ export class HonService {
     }
   }
 
+  async countFeatureUsageSince(
+    userId: string,
+    featureCode: string,
+    since?: Date,
+  ): Promise<number> {
+    return this.honRepository.countUserEventsByFeatureCode(
+      userId,
+      featureCode,
+      since,
+    );
+  }
+
   async deductHon(
     userId: string,
     amount: number,
     description?: string,
     deductPaidFirst: boolean = false,
+    featureCode?: string,
   ): Promise<number> {
     if (amount <= 0) return 0;
 
@@ -257,6 +270,7 @@ export class HonService {
     await this.honRepository.saveHonEvent({
       userId,
       type: 'DEDUCT',
+      featureCode: featureCode ?? null,
       amount: -amount,
       freeAmount: -(free - newFree),
       paidAmount: -(paid - newPaid),
