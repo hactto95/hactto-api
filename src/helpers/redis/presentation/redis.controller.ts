@@ -64,7 +64,12 @@ export class RedisController {
         : (rawUa as string | undefined);
       const isValidMasterKey = await this.redisService.validateMasterKey(
         queryMk,
-        { ip, userId: userId || undefined, userAgent },
+        {
+          ip,
+          userId: userId || undefined,
+          userAgent,
+          enforceRateLimit: true,
+        },
       );
       return {
         allowed: isValidMasterKey,

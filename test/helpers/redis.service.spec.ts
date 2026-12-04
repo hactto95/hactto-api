@@ -10,6 +10,16 @@ jest.mock('ioredis', () => {
       store.set(key, value);
       return 'OK';
     }),
+    del: jest.fn().mockImplementation(async (key) => {
+      store.delete(key);
+      return 1;
+    }),
+    incr: jest.fn().mockImplementation(async (key) => {
+      const next = Number(store.get(key) || '0') + 1;
+      store.set(key, String(next));
+      return next;
+    }),
+    expire: jest.fn().mockResolvedValue(1),
     sadd: jest.fn().mockResolvedValue(1),
     srem: jest.fn().mockResolvedValue(1),
     sismember: jest.fn().mockResolvedValue(1),

@@ -10,6 +10,7 @@ import {
   Query,
   NotFoundException,
   BadRequestException,
+  ServiceUnavailableException,
   Inject,
   Optional,
 } from '@nestjs/common';
@@ -20,6 +21,9 @@ import { prisma } from '../../../libs/prisma';
 import { BoardCategory } from '../../../generated/prisma/client';
 import { SlackNotifierService } from '../../../common/services/slack-notifier.service';
 import { PublishAiWeeklyBriefingCommand } from '../../lottery-analysis/application/commands/publish-ai-weekly-briefing.command';
+import { PublishAiQuantAnalysisCommand } from '../../lottery-analysis/application/commands/publish-ai-quant-analysis.command';
+import { AI_POST_TYPES } from '../../lottery-analysis/domain/types/ai-post-metadata.types';
+import { GeminiRetryExhaustedError } from '../../../common/services/gemini.service';
 import {
   AI_ANALYST_USER_ID,
   ensureAiAnalystUser,
@@ -986,9 +990,20 @@ export class ManagerController {
     };
   }
 
-  @ApiOperation({ summary: 'Gemini AI 주간 노하우 게시글 수동 생성 및 발행' })
+  @ApiOperation({
+    summary:
+      'Gemini AI 게시글 수동 생성 및 발행 (토요일 노하우 / 일요일 정량 분석)',
+  })
   @Post('ai-posts/generate')
-  async generateAiPost(@Body() body: { round?: number; force?: boolean }) {
+  async generateAiPost(
+    @Body()
+    body: {
+      round?: number;
+      force?: boolean;
+      aiPostType?: 'WEEKLY_KNOWHOW' | 'QUANT_ANALYSIS';
+      modelOverride?: string;
+    },
+  ) {
     if (!this.commandBus) {
       throw new BadRequestException('CommandBus가 초기화되지 않았습니다.');
     }
@@ -996,10 +1011,24 @@ export class ManagerController {
     const roundNum =
       body.round && !isNaN(Number(body.round)) ? Number(body.round) : undefined;
     const force = Boolean(body.force);
+    const modelOverride = body.modelOverride?.trim() || undefined;
 
-    const result = await this.commandBus.execute(
-      new PublishAiWeeklyBriefingCommand(roundNum, force),
-    );
+    const command =
+      body.aiPostType === AI_POST_TYPES.QUANT_ANALYSIS
+        ? new PublishAiQuantAnalysisCommand(roundNum, force, modelOverride)
+        : new PublishAiWeeklyBriefingCommand(roundNum, force, modelOverride);
+
+    let result;
+    try {
+      result = await this.commandBus.execute(command);
+    } catch (err: any) {
+      if (err instanceof GeminiRetryExhaustedError) {
+        throw new ServiceUnavailableException(
+          `Gemini 모델(${err.model})이 ${err.attempts}회 재시도 모두 실패했습니다 (${err.lastError}). 잠시 후 다시 시도하거나 모델 오버라이드를 사용해 주세요.`,
+        );
+      }
+      throw err;
+    }
 
     if (!result.success) {
       throw new BadRequestException(

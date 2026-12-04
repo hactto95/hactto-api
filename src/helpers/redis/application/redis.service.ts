@@ -90,9 +90,17 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return '비로그인';
   }
 
+  private static readonly OTP_MAX_FAILURES = 5;
+  private static readonly OTP_LOCKOUT_SECONDS = 900;
+
   async validateMasterKey(
     masterKey: string,
-    meta?: { ip?: string; userId?: string; userAgent?: string },
+    meta?: {
+      ip?: string;
+      userId?: string;
+      userAgent?: string;
+      enforceRateLimit?: boolean;
+    },
   ): Promise<boolean> {
     if (!masterKey) return false;
 
@@ -101,8 +109,35 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     const isSessionValid = await this.redisClient.get(sessionKey);
     if (isSessionValid === 'true') return true;
 
+    // 1-1. Check IP-based OTP brute-force lockout (only on explicit login endpoint)
+    const shouldEnforceRateLimit = Boolean(meta?.enforceRateLimit);
+    const failKey = `manager:otp:fail:${meta?.ip || 'unknown'}`;
+    if (shouldEnforceRateLimit) {
+      const failCountRaw = await this.redisClient.get(failKey);
+      if (
+        failCountRaw &&
+        Number(failCountRaw) >= RedisService.OTP_MAX_FAILURES
+      ) {
+        return false;
+      }
+    }
+
+    const recordFailure = async () => {
+      if (!shouldEnforceRateLimit) return;
+      const nextCount = await this.redisClient.incr(failKey);
+      if (nextCount === 1) {
+        await this.redisClient.expire(
+          failKey,
+          RedisService.OTP_LOCKOUT_SECONDS,
+        );
+      }
+    };
+
     // 2. Verify as 6-digit OTP code format
-    if (!/^\d{6}$/.test(masterKey)) return false;
+    if (!/^\d{6}$/.test(masterKey)) {
+      await recordFailure();
+      return false;
+    }
 
     const secret = process.env.ADMIN_OTP_SECRET || 'JBSWY3DPEHPK3PXP';
 
@@ -114,8 +149,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       try {
         const expectedOtp = generateTOTP(secret, currentCounter + i);
         if (expectedOtp === masterKey) {
-          // 4. Save session in Redis for 1 hour (3600s)
+          // 4. Save session in Redis for 1 hour (3600s) and clear failure counter
           await this.redisClient.set(sessionKey, 'true', 'EX', 3600);
+          if (shouldEnforceRateLimit) {
+            await this.redisClient.del(failKey);
+          }
 
           // 5. Notify Slack on new Admin OTP login session
           RedisService.resolveAdminActorLabel(meta)
@@ -134,6 +172,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    await recordFailure();
     return false;
   }
 

@@ -4,6 +4,13 @@ export interface AiPostPublishNotification {
   round: number;
   title: string;
   postId: number;
+  postType?: 'WEEKLY_KNOWHOW' | 'QUANT_ANALYSIS';
+}
+
+export interface AiPostFailedMeta {
+  postType?: 'WEEKLY_KNOWHOW' | 'QUANT_ANALYSIS' | string;
+  model?: string;
+  attempts?: number;
 }
 
 export interface AdminLoginNotification {
@@ -22,6 +29,16 @@ export interface UserSignupNotification {
 export class SlackNotifierService {
   private readonly logger = new Logger(SlackNotifierService.name);
 
+  buildAdminUrl(tab?: string): string {
+    const appUrl = (process.env.APP_URL || 'https://hactto.com').replace(
+      /\/+$/,
+      '',
+    );
+    return tab
+      ? `${appUrl}/system?tab=${encodeURIComponent(tab)}`
+      : `${appUrl}/system`;
+  }
+
   async notifyAiPostPublished(
     data: AiPostPublishNotification,
   ): Promise<boolean> {
@@ -33,17 +50,25 @@ export class SlackNotifierService {
       return false;
     }
 
-    const appUrl = process.env.APP_URL || 'https://hactto.com';
+    const appUrl = (process.env.APP_URL || 'https://hactto.com').replace(
+      /\/+$/,
+      '',
+    );
     const postUrl = `${appUrl}/dashboard/board?postId=${data.postId}`;
+    const adminUrl = this.buildAdminUrl('AI_POSTS');
+    const typeLabel =
+      data.postType === 'QUANT_ANALYSIS'
+        ? 'AI 정량 분석 리포트'
+        : 'AI 분석관 노하우 글';
 
     const payload = {
-      text: `*[핵또] 제 ${data.round}회 AI 주간 분석 노하우 게시글 자동 발행 완료*`,
+      text: `*[핵또] 제 ${data.round}회 ${typeLabel} 자동 발행 완료*`,
       blocks: [
         {
           type: 'header',
           text: {
             type: 'plain_text',
-            text: `[핵또] 제 ${data.round}회 AI 분석관 노하우 글 발행 완료`,
+            text: `[핵또] 제 ${data.round}회 ${typeLabel} 발행 완료`,
             emoji: false,
           },
         },
@@ -51,7 +76,7 @@ export class SlackNotifierService {
           type: 'section',
           text: {
             type: 'mrkdwn',
-            text: `*제목:* <${postUrl}|${data.title}>\n*게시글 ID:* #${data.postId}\n*작성자:* 핵또 AI 분석관\n*발행 시간:* ${new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}`,
+            text: `*제목:* <${postUrl}|${data.title}>\n*게시글 ID:* #${data.postId}\n*유형:* ${typeLabel}\n*작성자:* 핵또 AI 분석관\n*발행 시간:* ${new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}`,
           },
         },
         {
@@ -66,6 +91,15 @@ export class SlackNotifierService {
               },
               url: postUrl,
               style: 'primary',
+            },
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '관리자 화면 열기',
+                emoji: false,
+              },
+              url: adminUrl,
             },
           ],
         },
@@ -91,18 +125,34 @@ export class SlackNotifierService {
     }
   }
 
-  async notifyAiPostFailed(round: number, error: string): Promise<boolean> {
+  async notifyAiPostFailed(
+    round: number,
+    error: string,
+    meta?: AiPostFailedMeta,
+  ): Promise<boolean> {
     const webhookUrl = process.env.SLACK_WEBHOOK_URL;
     if (!webhookUrl) return false;
 
+    const adminUrl = this.buildAdminUrl('AI_POSTS');
+    const typeLabel =
+      meta?.postType === 'QUANT_ANALYSIS' ? 'AI 정량 분석 리포트' : 'AI 분석글';
+    const detailLines = [
+      meta?.model ? `*모델:* \`${meta.model}\`` : null,
+      meta?.attempts ? `*재시도 횟수:* ${meta.attempts}회 모두 실패` : null,
+      `*사유:* \`\`\`${error}\`\`\``,
+      `*발생 시간:* ${new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
     const payload = {
-      text: `*[핵또 경보] 제 ${round}회 AI 분석글 자동 발행 실패*`,
+      text: `*[핵또 경보] 제 ${round}회 ${typeLabel} 자동 발행 실패*`,
       blocks: [
         {
           type: 'header',
           text: {
             type: 'plain_text',
-            text: `[핵또 경보] 제 ${round}회 AI 분석글 발행 실패`,
+            text: `[핵또 경보] 제 ${round}회 ${typeLabel} 발행 실패`,
             emoji: false,
           },
         },
@@ -110,8 +160,23 @@ export class SlackNotifierService {
           type: 'section',
           text: {
             type: 'mrkdwn',
-            text: `*사유:* \`\`\`${error}\`\`\`\n*발생 시간:* ${new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}`,
+            text: detailLines,
           },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '관리자 화면에서 재시도',
+                emoji: false,
+              },
+              url: adminUrl,
+              style: 'danger',
+            },
+          ],
         },
       ],
     };
@@ -154,6 +219,20 @@ export class SlackNotifierService {
             type: 'mrkdwn',
             text: `*접속 IP:* \`${data.ip}\`\n*방문자/유저 ID:* \`${data.userId || 'N/A'}\`\n*접속 시간:* ${nowKst}`,
           },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '관리자 화면 열기',
+                emoji: false,
+              },
+              url: this.buildAdminUrl(),
+            },
+          ],
         },
       ],
     };
@@ -202,6 +281,20 @@ export class SlackNotifierService {
             type: 'mrkdwn',
             text: `*닉네임:* *${data.nickname}*\n*이메일:* \`${data.email}\`\n*회원 ID:* \`${data.id}\`${memberCountText}\n*가입 시간:* ${nowKst}`,
           },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '회원 관리 열기',
+                emoji: false,
+              },
+              url: this.buildAdminUrl('users'),
+            },
+          ],
         },
       ],
     };
