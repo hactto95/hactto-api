@@ -27,6 +27,8 @@ model Post {
   isBlocked        Boolean       @default(false) @map("is_blocked")
   isAdmin          Boolean       @default(false) @map("is_admin")
   isAi             Boolean       @default(false) @map("is_ai")
+  aiPostType       String?       @map("ai_post_type") @db.VarChar(30)
+  aiMetadata       String?       @map("ai_metadata") @db.LongText
 
   user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   reports     PostReport[]
@@ -36,6 +38,7 @@ model Post {
 
   @@index([userId])
   @@index([lottoRound, category, isAi])
+  @@index([lottoRound, category, isAi, aiPostType])
   @@index([category, viewCount, createdAt])
   @@map("post")
 }

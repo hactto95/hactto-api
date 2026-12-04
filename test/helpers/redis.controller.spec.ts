@@ -140,6 +140,7 @@ describe('RedisController', () => {
         ip: '127.0.0.1',
         userId: undefined,
         userAgent: undefined,
+        enforceRateLimit: true,
       });
     });
 
@@ -153,6 +154,7 @@ describe('RedisController', () => {
         ip: '127.0.0.1',
         userId: undefined,
         userAgent: undefined,
+        enforceRateLimit: true,
       });
     });
 

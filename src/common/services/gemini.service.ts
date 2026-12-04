@@ -7,6 +7,20 @@ import {
   HACTTO_OUTRO_NARRATION,
   HACTTO_OUTRO_SUBTITLE,
 } from '../../modules/youtube-shorts/infrastructure/services/google-tts.service';
+import { QuantAnalysisMetadata } from '../../modules/lottery-analysis/domain/types/ai-post-metadata.types';
+
+export class GeminiRetryExhaustedError extends Error {
+  constructor(
+    public readonly model: string,
+    public readonly attempts: number,
+    public readonly lastError: string,
+  ) {
+    super(
+      `Gemini API failed after ${attempts} attempts on ${model}: ${lastError}`,
+    );
+    this.name = 'GeminiRetryExhaustedError';
+  }
+}
 
 export interface AnalyzedGameInfo {
   label: string;
@@ -18,21 +32,40 @@ export interface AnalyzedGameInfo {
   tier?: 'PREMIUM' | 'STANDARD';
 }
 
+export interface WeatherSimilarityBriefingInfo {
+  todayDate: string;
+  todayWeather: string;
+  matchedEpisode: number;
+  matchedDate: string;
+  matchedWeather: string;
+  similarityPercent: number;
+  matchedWinningNumbers: number[];
+  matchedBonusNumber: number;
+  overlappingNumbers: number[];
+  youtubeShortsUrl?: string | null;
+}
+
 export interface LottoBriefingContext {
   round: number;
+  targetRound?: number;
   winningNumbers: number[];
   bonusNumber: number;
   oddEvenRatio: string;
   sumRange: number;
   recentHotNumbers?: number[];
   recentColdNumbers?: number[];
-  analyzedGames: AnalyzedGameInfo[];
+  analyzedGames?: AnalyzedGameInfo[];
   bestPickGame: {
     label: string;
     numbers: number[];
     sourceName: string;
     reason: string;
+    sum?: number;
+    oddEvenRatio?: string;
+    lowHighRatio?: string;
+    ac?: number;
   };
+  weatherSimilarity?: WeatherSimilarityBriefingInfo;
 }
 
 export interface ShortsGeneratedScene {
@@ -301,15 +334,27 @@ export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
   private readonly apiKey = process.env.GEMINI_API_KEY;
   private readonly primaryModel =
-    process.env.GEMINI_MODEL || 'gemini-3.5-flash';
-  private readonly fallbackModel =
-    process.env.GEMINI_FALLBACK_MODEL ||
-    (process.env.GEMINI_MODEL === 'gemini-3.5-flash' ||
-    !process.env.GEMINI_MODEL
-      ? 'gemini-flash-latest'
-      : 'gemini-3.5-flash');
+    process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+  private readonly retryDelaysMs =
+    process.env.NODE_ENV === 'test' ? [0, 0] : [3000, 7000];
+
+  private sleep(ms: number): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private isRetryableStatus(status: number): boolean {
+    return (
+      status === 429 ||
+      status === 500 ||
+      status === 502 ||
+      status === 503 ||
+      status === 504
+    );
+  }
 
   buildLottoBriefingPrompt(ctx: LottoBriefingContext): string {
+    const targetRound = ctx.targetRound || ctx.round + 1;
     const hotListStr =
       ctx.recentHotNumbers && ctx.recentHotNumbers.length > 0
         ? ctx.recentHotNumbers.join(', ')
@@ -319,64 +364,172 @@ export class GeminiService {
         ? ctx.recentColdNumbers.join(', ')
         : '집계 중';
 
+    const onePickStatsParts: string[] = [];
+    if (ctx.bestPickGame.sum !== undefined) {
+      onePickStatsParts.push(`총합 ${ctx.bestPickGame.sum}`);
+    }
+    if (ctx.bestPickGame.oddEvenRatio) {
+      onePickStatsParts.push(`홀짝 ${ctx.bestPickGame.oddEvenRatio}`);
+    }
+    if (ctx.bestPickGame.lowHighRatio) {
+      onePickStatsParts.push(`고저 ${ctx.bestPickGame.lowHighRatio}`);
+    }
+    if (ctx.bestPickGame.ac !== undefined) {
+      onePickStatsParts.push(`AC ${ctx.bestPickGame.ac}`);
+    }
+    const onePickStatsLine =
+      onePickStatsParts.length > 0
+        ? `\n  - 원픽 정량 지표: ${onePickStatsParts.join(' / ')}`
+        : '';
+
+    const weather = ctx.weatherSimilarity;
+    const weatherDataSection = weather
+      ? `
+[토요일 서울 날씨 유사도 1위 데이터]
+- 오늘 날씨 (${weather.todayDate}): ${weather.todayWeather}
+- 날씨 유사도 1위 과거 회차: 제 ${weather.matchedEpisode}회 (${weather.matchedDate}, 유사도 ${weather.similarityPercent}%)
+- 당시 날씨: ${weather.matchedWeather}
+- 날씨 유사도 1위 회차 당첨번호: [ ${weather.matchedWinningNumbers.join(', ')} ] + 보너스 [ ${weather.matchedBonusNumber} ]
+- 금요일 AI ONE-PICK과 겹치는 번호: ${
+          weather.overlappingNumbers.length > 0
+            ? `[ ${weather.overlappingNumbers.join(', ')} ] (${weather.overlappingNumbers.length}개 일치)`
+            : '일치 번호 0개 (겹치는 번호 없음)'
+        }
+- 토요일 날씨 유튜브 숏츠 링크: ${weather.youtubeShortsUrl || '업로드 예정'}`
+      : '';
+
+    const weatherPromptRule = weather
+      ? weather.overlappingNumbers.length === 0
+        ? `- [중립 팩트 규칙 - 필수] 금요일 AI ONE-PICK과 날씨 유사도 1위 회차의 겹치는 번호가 0개입니다. 이를 억지로 긍정적 신호("독립 분산이라 유리하다" 등)로 포장하지 말고, "일치 번호 0개(참고용)"로 담백하게 사실만 서술하세요. 날씨 유사도는 통계적 인과관계가 아닌 기상 패턴 기반 관전 지표임을 명확히 밝혀주세요.`
+        : `- [중립 팩트 규칙 - 필수] 겹치는 번호(${weather.overlappingNumbers.join(', ')})를 소개하되, 통계적 인과관계나 당첨 보장 시그널로 과장하지 말고 "기상 패턴 기반 관전 지표"로 담백하게 연관관계를 설명하세요.`
+      : '';
+
+    const weatherSectionGuide = weather
+      ? `
+4. [2부] 토요일 서울 날씨 유사도 1위(제 ${weather.matchedEpisode}회, ${weather.similarityPercent}%) 연관관계 & 숏츠 안내:
+   - 오늘 서울 날씨(${weather.todayWeather})와 가장 유사했던 과거 제 ${weather.matchedEpisode}회(${weather.matchedDate})의 당첨번호 [ ${weather.matchedWinningNumbers.join(', ')} ]와 금요일 AI ONE-PICK 조합 간의 비교 분석을 작성해 주세요.
+   ${weatherPromptRule}
+   ${
+     weather.youtubeShortsUrl
+       ? `- 본문 내에 토요일 날씨 유튜브 숏츠 링크(${weather.youtubeShortsUrl})를 자연스럽게 포함해 독자들이 영상도 함께 볼 수 있도록 안내해 주세요.`
+       : '- 토요일 날씨 숏츠 영상은 핵또 공식 유튜브 채널에서 확인 가능하다고 안내해 주세요.'
+   }`
+      : `
+4. [2부] 최근 5회차 흐름과 AI ONE-PICK 연결성 분석:
+   - 최근 5회차 HOT/COLD 흐름과 금요일 AI ONE-PICK의 조합 균형을 분석해 주세요.`;
+
     return `
 당신은 네이버/티스토리 로또·통계 분야의 인기 파워블로거이자 핵또(Hactto)의 공식 크리에이터인 [핵또 AI 분석관]입니다!
-독자들과 친근하게 대화하듯 흡입력 있고 재미있으면서도, 알찬 데이터 분석과 실전 노하우를 가득 담은 [주간 로또 복기 & AI 추천 노하우 칼럼]을 작성해 주세요.
+독자들과 친근하게 대화하듯 흡입력 있고 재미있으면서도, 알찬 데이터 분석과 실전 노하우를 가득 담은 [제 ${targetRound}회 추첨 대비 AI ONE-PICK & 날씨 유사도 노하우 칼럼]을 작성해 주세요.
 
-[이번 주 회차 데이터]
-- 직전 회차: 제 ${ctx.round}회 로또 추첨 결과
-- 당첨 번호: [ ${ctx.winningNumbers.join(', ')} ] + 보너스 볼 [ ${ctx.bonusNumber} ]
-- 홀짝 비율: ${ctx.oddEvenRatio} (당첨 번호 총합: ${ctx.sumRange})
+[직전 회차 및 최근 흐름 데이터]
+- 직전 추첨 회차: 제 ${ctx.round}회 (이번 주 목표 회차: 제 ${targetRound}회)
+- 직전 당첨 번호: [ ${ctx.winningNumbers.join(', ')} ] + 보너스 볼 [ ${ctx.bonusNumber} ]
+- 직전 홀짝 비율: ${ctx.oddEvenRatio} (당첨 번호 총합: ${ctx.sumRange})
 - 최근 5회차 다출현 HOT 볼: [ ${hotListStr} ]
 - 최근 5회차 장기 미출현 COLD 볼: [ ${coldListStr} ]
 
-- 이번 주 추천 분석 5개 조합 (게임 A ~ E):
-${ctx.analyzedGames
-  .map(
-    (g) =>
-      `  * ${g.label}: [ ${g.numbers.join(', ')} ]\n` +
-      `    - 추출 방식: [${g.sourceName}] (직전 회차와 ${g.matchWithPrevious}개 일치/유사)\n` +
-      `    - 추출 배경: ${g.description}`,
-  )
-  .join('\n')}
-
-- 이번 주 AI의 원픽(One-Pick) 추천 조합: [ ${ctx.bestPickGame.label} ] -> [ ${ctx.bestPickGame.numbers.join(', ')} ]
-  - 원픽 알고리즘/분석 출처: ${ctx.bestPickGame.sourceName}
-  - 원픽 선정 사유: ${ctx.bestPickGame.reason}
+[금요일 숏츠 AI ONE-PICK 추천 조합 (5게임 전체 목록은 제외하고 원픽 1조합만 집중 분석)]
+- AI ONE-PICK 조합 (${ctx.bestPickGame.label}): [ ${ctx.bestPickGame.numbers.join(', ')} ]
+  - 알고리즘 출처: ${ctx.bestPickGame.sourceName}
+  - 선정 사유: ${ctx.bestPickGame.reason}${onePickStatsLine}
+${weatherDataSection}
 
 [블로그 포스팅 작성 가이드라인 - 필독]
 - 절대적 필수 조건:
   1. 글이 중간에 잘리거나 끊기지 않도록 분량을 적절히 조절하여, 도입부부터 1부, 2부, 3부, 마무리 및 면책 조항까지 반드시 완전한 문장으로 끝까지 완성해 주세요.
   2. 우리 게시판은 일반 텍스트 게시판이므로 **, ##, ###, ---, > [!NOTE], *기울임* 같은 마크다운 서식 기호는 절대 사용하지 마세요.
   3. 제목과 본문 전체에서 기본 이모지(유니코드 이모지)는 절대 사용하지 마세요. 소제목과 강조는 대괄호([ ]), 줄바꿈, 숫자(1., 2.), 하이픈(-)만으로 가독성 높게 표현해 주세요.
+  4. 5개 추천 게임 전체 목록(게임 A~E)은 작성하지 말고, 오직 금요일 숏츠의 AI ONE-PICK 1조합과 토요일 날씨 유사도 1위 분석에만 집중해 주세요.
 
 [본문 필수 구성 요소]
 1. 헤드라인 (Title):
    - 글의 가장 첫 번째 줄에 "제목: "으로 시작하여 독자의 호기심을 자극하고 친근한 제목을 작성해 주세요.
-   - 예: 제목: [${ctx.round}회 복기] 핵또 통계 알고리즘과 직전 패턴 분석이 결합된 이번 주 AI 원픽 번호 공개!
+   - 예: 제목: [${targetRound}회 노하우] 금요일 AI ONE-PICK 심층 분석과 토요일 날씨 유사도 1위 비교!
 
 2. 도입부 (Intro):
    - "안녕하세요, 로또를 데이터로 재미있게 푸는 핵또 AI 분석관입니다!"로 활기차게 시작.
-   - 지난 ${ctx.round}회차 추첨 결과에 대한 짧은 소회와 독자들을 향한 따뜻한 안부 인사.
+   - 이번 주 제 ${targetRound}회 추첨을 앞두고 금요일 AI 원픽과 토요일 날씨 유사도 데이터를 함께 짚어보는 취지 소개.
 
-3. [1부] 직전 ${ctx.round}회 핵심 패턴 3분 요약 & 통계 인사이트:
-   - 홀짝 밸런스(${ctx.oddEvenRatio}), 총합(${ctx.sumRange}), 연번 유무, 번호대별 쏠림(단번대, 10번대, 20번대, 30번대, 40번대) 분석.
-   - 최근 5회차 HOT 볼과 COLD 볼의 흐름을 짚어주며 다음 회차에서 주목할 핵심 흐름 제시.
-
-4. [2부] 이번 주 AI 5개 조합(게임 A~E) 추출 배경 & AI 원픽(One-Pick) 대공개:
-   - 각 게임(A부터 E까지)마다 이 번호가 "어떤 핵또 알고리즘(예: 총합 밸런스, 열번호 가중치, 동반출현 페어 등)을 통해 추출되었는지" 또는 "직전 회차/최근 회차의 어떤 패턴(보너스볼 이월수, 미출현 반등 등)을 분석하여 도출되었는지" 명확하게 밝혀주세요.
-   - 특히 AI가 선정한 [${ctx.bestPickGame.label}] 원픽 번호에 대해서는, "핵또 통계 알고리즘의 수치적 예측"과 "이전 회차 패턴 분석(이월수, 홀짝 균형, 끝수 다양성)"을 어떻게 조화롭게 조합하여 최종 낙점했는지 깊이 있는 노하우를 상세히 설명해 주세요.
+3. [1부] 금요일 숏츠 AI ONE-PICK 심층 분석:
+   - AI ONE-PICK 조합 [ ${ctx.bestPickGame.numbers.join(', ')} ]의 알고리즘 배경(${ctx.bestPickGame.sourceName})과 총합·홀짝·고저·AC·번호대 분포 균형을 상세히 풀어주세요.
+   - 직전 제 ${ctx.round}회 결과 및 최근 5회차 HOT/COLD 볼 흐름과 어떻게 맞물리는지 설명해 주세요.
+${weatherSectionGuide}
 
 5. [3부] 핵또(Hactto) 200% 활용 노하우:
    - 독자들이 핵또 사이트 기능을 직접 활용해 전략을 세울 수 있도록 실전 팁 안내:
-     - [번호 생성기]: 이번 AI 추천 번호에 개인의 고정수/제외수를 조합해 나만의 맞춤 조합 생성
+     - [번호 생성기]: AI ONE-PICK을 기준으로 개인의 고정수/제외수를 조합해 맞춤 조합 생성
      - [통계 차트 / 볼 분석]: 최근 회차 미출현 번호와 자리별 출현 통계를 직접 비교해보기
      - [노하우 게시판]: 독자분들만의 가설이나 느낌 좋은 번호를 댓글로 공유하고 의견 나누기
 
 6. 마무리 및 면책 조항:
-   - 독자 댓글 소통 유도 ("여러분이 보시기에 이번 주 가장 눈길이 가는 번호는 무엇인가요?")
+   - 독자 댓글 소통 유도 ("여러분이 보시기에 이번 주 제 ${targetRound}회에서 가장 눈길이 가는 번호는 무엇인가요?")
    - 하단 면책 조항 필수 포함:
      [면책 조항] 본 칼럼은 과거 공공 통계 데이터와 알고리즘에 기반한 순수 엔터테인먼트/분석 콘텐츠입니다. 로또 추첨은 완전한 독립 확률 시행이며 당첨을 보장하지 않습니다. 건전한 복권 문화를 응원합니다!
+`.trim();
+  }
+
+  buildQuantAnalysisPrompt(meta: QuantAnalysisMetadata): string {
+    const formatDelta = (val: number, dir: 'up' | 'down' | 'same') => {
+      if (dir === 'up') return `▲(+${val})`;
+      if (dir === 'down') return `▼(${val})`;
+      return '변동 없음(0)';
+    };
+
+    const sectionLines = meta.sections
+      .map(
+        (s) =>
+          `  - ${s.label} 구간: 이번 주 ${s.currentCount}개 / 역대 평균 ${s.allTimeAvg}개 (${formatDelta(s.diffFromAvg, s.direction)})`,
+      )
+      .join('\n');
+
+    const trendLines = meta.recentTrend
+      .map(
+        (t) =>
+          `  - ${t.episode}회: AC=${t.ac}, 총합=${t.sum}, 홀짝=${t.odd}:${t.even}`,
+      )
+      .join('\n');
+
+    return `
+당신은 데이터 사이언스와 확률 통계에 정통한 핵또(Hactto) 공식 [핵또 AI 분석관]입니다.
+아래 제공된 **100% 서버 실측 정량 통계 데이터**만을 근거로, 제 ${meta.round}회 당첨번호의 역대 전체 대비 흐름을 수학적으로 해설하고 다음 제 ${meta.nextRound}회 예측 전략을 작성해 주세요.
+
+[중요: 절대 임의로 수치를 창작하거나 변경하지 마세요. 아래 제공된 실측 숫자만 정확히 인용하세요.]
+
+[제 ${meta.round}회 당첨번호 및 전체 ${meta.totalRoundsAnalyzed}회차 대비 실측 지표]
+- 당첨번호: [ ${meta.winningNumbers.join(', ')} ] + 보너스 [ ${meta.bonusNumber} ]
+- AC값 (산술적 복잡도): 이번 주 ${meta.metrics.ac.current} / 직전 회차 ${meta.metrics.ac.previous} (${formatDelta(meta.metrics.ac.diffFromPrevious, meta.metrics.ac.directionFromPrevious)}) / 역대 평균 ${meta.metrics.ac.allTimeAvg} (${formatDelta(meta.metrics.ac.diffFromAvg, meta.metrics.ac.directionFromAvg)})
+- 번호 총합: 이번 주 ${meta.metrics.sum.current} (Z-score: ${meta.metrics.sum.zScore}) / 직전 회차 ${meta.metrics.sum.previous} (${formatDelta(meta.metrics.sum.diffFromPrevious, meta.metrics.sum.directionFromPrevious)}) / 역대 평균 ${meta.metrics.sum.allTimeAvg} (${formatDelta(meta.metrics.sum.diffFromAvg, meta.metrics.sum.directionFromAvg)})
+- 홀수 개수 (홀:짝): 이번 주 ${meta.metrics.oddCount.current}:${6 - meta.metrics.oddCount.current} / 직전 회차 ${meta.metrics.oddCount.previous}:${6 - meta.metrics.oddCount.previous} (${formatDelta(meta.metrics.oddCount.diffFromPrevious, meta.metrics.oddCount.directionFromPrevious)}) / 역대 평균 홀수 ${meta.metrics.oddCount.allTimeAvg}개
+- 고번호 개수 (23~45): 이번 주 ${meta.metrics.highCount.current}개 / 직전 회차 ${meta.metrics.highCount.previous}개 (${formatDelta(meta.metrics.highCount.diffFromPrevious, meta.metrics.highCount.directionFromPrevious)}) / 역대 평균 ${meta.metrics.highCount.allTimeAvg}개
+- 끝수 합: 이번 주 ${meta.metrics.sumLastDigits.current} / 직전 회차 ${meta.metrics.sumLastDigits.previous} (${formatDelta(meta.metrics.sumLastDigits.diffFromPrevious, meta.metrics.sumLastDigits.directionFromPrevious)}) / 역대 평균 ${meta.metrics.sumLastDigits.allTimeAvg}
+- 연속번호 쌍: 이번 주 ${meta.metrics.consecutive.current}쌍 / 직전 회차 ${meta.metrics.consecutive.previous}쌍 / 역대 평균 ${meta.metrics.consecutive.allTimeAvg}쌍
+
+[구간별 출현 분포 vs 역대 평균]
+${sectionLines}
+
+[최근 10회차 추이]
+${trendLines}
+
+[다음 제 ${meta.nextRound}회 평균 회귀 기반 정량 예측 범위]
+- 목표 AC 범위: ${meta.nextRoundForecast.targetAcRange[0]} ~ ${meta.nextRoundForecast.targetAcRange[1]}
+- 목표 번호 총합 범위: ${meta.nextRoundForecast.targetSumRange[0]} ~ ${meta.nextRoundForecast.targetSumRange[1]}
+- 유력 홀짝 비율: ${meta.nextRoundForecast.recommendedOddEven.join(', ')}
+- 저출현 반등 기대 구간: ${meta.nextRoundForecast.underrepresentedSections.length > 0 ? meta.nextRoundForecast.underrepresentedSections.join(', ') : '균형 분포'}
+- 단기 과열 주의 구간: ${meta.nextRoundForecast.overheatedSections.length > 0 ? meta.nextRoundForecast.overheatedSections.join(', ') : '특이 과열 없음'}
+
+[작성 가이드라인 - 필독]
+1. 전체 분량은 공백 포함 1,400~2,000자 내외로 간결하고 밀도 있게 작성하여, 도입부부터 [1부], [2부], [3부], [면책 조항]까지 문장이 중간에 끊기지 않고 반드시 끝까지 완결되게 작성해 주세요.
+2. 일반 텍스트 게시판이므로 **, ##, ###, ---, > [!NOTE], *기울임* 같은 마크다운 기호와 유니코드 이모지는 절대 사용하지 마세요.
+3. 수치 상승을 언급할 때는 ▲(+값), 수치 하락을 언급할 때는 ▼(-값) 표기를 적극 사용하여 프론트엔드 빨강/파랑 하이라이트가 잘 드러나도록 작성해 주세요.
+4. 첫 줄은 반드시 "제목: "으로 시작하세요. (예: 제목: [${meta.round}회 정량 분석] 역대 ${meta.totalRoundsAnalyzed}회 데이터로 본 AC·홀짝 흐름과 ${meta.nextRound}회 수학적 예측)
+5. 구성:
+   - 도입부: 이번 주 제 ${meta.round}회 당첨 결과 요약 (2~3문장)
+   - [1부] 역대 전체 평균 대비 제 ${meta.round}회 핵심 지표 진단 (AC, 총합 Z-score, 홀짝, 고저, 끝수합, 연속수 — 핵심 수치 위주로 간결하게)
+   - [2부] 최근 10회차 추이 및 구간별(1~45) 쏠림 현상 분석 (핵심 흐름 요약)
+   - [3부] 제 ${meta.nextRound}회 수학적·정량적 예측 전략 (평균 회귀 기반 목표 AC·총합·홀짝·구간 밸런스 제안)
+   - 마무리 및 면책 조항:
+     [면책 조항] 본 리포트는 역대 로또 당첨번호의 통계적 분포와 평균 회귀 경향을 분석한 참고 자료입니다. 로또 추첨은 완전한 독립 확률 시행이며 당첨을 보장하지 않습니다.
 `.trim();
   }
 
@@ -393,11 +546,51 @@ ${ctx.analyzedGames
       .trim();
   }
 
+  private buildGenerationConfig(model: string): Record<string, any> {
+    const isThinkingCapable = /gemini-(?:2\.5|3|4)/i.test(model);
+    const isFlashModel = /flash|lite/i.test(model);
+
+    if (isThinkingCapable && !isFlashModel) {
+      // Thinking models (e.g. gemini-4-hydrogen, pro) share maxOutputTokens with thoughts
+      return {
+        temperature: 0.7,
+        maxOutputTokens: 8192,
+        thinkingConfig: {
+          thinkingBudget: 256,
+        },
+      };
+    }
+
+    return {
+      temperature: 0.7,
+      maxOutputTokens: 8192,
+      thinkingConfig: {
+        thinkingBudget: 0,
+      },
+    };
+  }
+
+  private extractTextFromCandidate(candidate: any): string {
+    const parts: Array<{ text?: string; thought?: boolean }> =
+      candidate?.content?.parts || [];
+    const nonThoughtText = parts
+      .filter((p) => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('')
+      .trim();
+    if (nonThoughtText) return nonThoughtText;
+    return parts
+      .filter((p) => typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('')
+      .trim();
+  }
+
   private async callGeminiApi(
     model: string,
     apiKey: string,
     prompt: string,
-    timeoutMs = 25000,
+    timeoutMs = 120000,
   ): Promise<Response> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
     return await fetch(url, {
@@ -405,21 +598,20 @@ ${ctx.analyzedGames
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 8192,
-          thinkingConfig: {
-            thinkingBudget: 0,
-          },
-        },
+        generationConfig: this.buildGenerationConfig(model),
       }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
-  async generateBriefing(
-    ctx: LottoBriefingContext,
-  ): Promise<{ title: string; content: string }> {
+  private async callGeminiWithRetry(
+    prompt: string,
+    options?: {
+      modelOverride?: string;
+      timeoutMs?: number;
+      maxAttempts?: number;
+    },
+  ): Promise<{ response: Response; model: string; attempts: number }> {
     const apiKey = this.apiKey || process.env.GEMINI_API_KEY;
     if (!apiKey) {
       throw new Error(
@@ -427,78 +619,141 @@ ${ctx.analyzedGames
       );
     }
 
-    const prompt = this.buildLottoBriefingPrompt(ctx);
-    let targetModel = this.primaryModel;
-    let response: Response | null = null;
+    const model = options?.modelOverride?.trim() || this.primaryModel;
+    const timeoutMs = options?.timeoutMs ?? 120000;
+    const maxAttempts = options?.maxAttempts ?? 3;
+    let lastError = 'Unknown error';
 
-    try {
-      response = await this.callGeminiApi(targetModel, apiKey, prompt, 25000);
-    } catch (err: any) {
-      this.logger.warn(
-        `Gemini API request failed or timed out with primary model ${targetModel}: ${err?.message || err}. Attempting fallback...`,
-      );
-    }
-
-    // If primary model failed, timed out, or returned temporary outage / not found / rate limit
-    const needsFallback =
-      !response ||
-      (!response.ok &&
-        (response.status === 503 ||
-          response.status === 404 ||
-          response.status === 429 ||
-          response.status >= 500));
-
-    if (needsFallback && targetModel !== this.fallbackModel) {
-      this.logger.warn(
-        `Falling back from ${targetModel} to fallback model ${this.fallbackModel}...`,
-      );
-      targetModel = this.fallbackModel;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        response = await this.callGeminiApi(targetModel, apiKey, prompt, 30000);
-      } catch (fallbackErr: any) {
-        this.logger.error(
-          `Fallback model ${this.fallbackModel} also failed: ${fallbackErr?.message || fallbackErr}`,
+        const response = await this.callGeminiApi(
+          model,
+          apiKey,
+          prompt,
+          timeoutMs,
         );
-        throw fallbackErr;
+
+        if (response.ok) {
+          return { response, model, attempts: attempt };
+        }
+
+        const errText = await response.text().catch(() => '');
+        lastError = `HTTP ${response.status}${errText ? ` - ${errText}` : ''}`;
+
+        if (!this.isRetryableStatus(response.status)) {
+          throw new Error(`Gemini API error (${model}): ${lastError}`);
+        }
+
+        this.logger.warn(
+          `Gemini API retryable response on ${model} (attempt ${attempt}/${maxAttempts}): ${lastError}`,
+        );
+      } catch (err: any) {
+        if (
+          err instanceof Error &&
+          err.message.startsWith('Gemini API error')
+        ) {
+          throw err;
+        }
+        lastError = err?.message || String(err);
+        this.logger.warn(
+          `Gemini API request failed or timed out on ${model} (attempt ${attempt}/${maxAttempts}): ${lastError}`,
+        );
+      }
+
+      if (attempt < maxAttempts) {
+        const delayMs = this.retryDelaysMs[attempt - 1] ?? 15000;
+        await this.sleep(delayMs);
       }
     }
 
-    if (!response || !response.ok) {
-      const errText = response ? await response.text() : 'Request timed out';
+    throw new GeminiRetryExhaustedError(model, maxAttempts, lastError);
+  }
+
+  private parseTitleAndContent(
+    rawText: string,
+    defaultTitle: string,
+  ): { title: string; content: string } {
+    if (!rawText) {
+      throw new Error('Gemini API returned empty text');
+    }
+
+    const lines = rawText.trim().split('\n');
+    let title = defaultTitle;
+    let contentLines = lines;
+
+    const firstLine = lines[0].trim();
+    if (
+      firstLine.startsWith('제목:') ||
+      firstLine.startsWith('**제목:**') ||
+      firstLine.startsWith('# ')
+    ) {
+      title = firstLine
+        .replace(/^(?:\*\*제목:\*\*|제목:|#+\s*)/, '')
+        .replace(/\*\*/g, '')
+        .trim();
+      contentLines = lines.slice(1);
+    }
+
+    const content = this.stripMarkdown(contentLines.join('\n'));
+    if (!content || content.length < 5) {
       throw new Error(
-        `Gemini API error (${targetModel}): ${response?.status || 'TIMEOUT'} - ${errText}`,
+        `Gemini API returned truncated or empty content (title="${title}")`,
       );
     }
+    return { title: title.slice(0, 100), content };
+  }
+
+  async generateBriefing(
+    ctx: LottoBriefingContext,
+    options?: { modelOverride?: string },
+  ): Promise<{ title: string; content: string }> {
+    const prompt = this.buildLottoBriefingPrompt(ctx);
+    const { response } = await this.callGeminiWithRetry(prompt, {
+      modelOverride: options?.modelOverride,
+      timeoutMs: 120000,
+      maxAttempts: 3,
+    });
 
     const data = await response.json();
     const candidate = data?.candidates?.[0];
-    const rawText = candidate?.content?.parts?.[0]?.text || '';
-
     if (candidate?.finishReason === 'MAX_TOKENS') {
       this.logger.warn(
         'Gemini response hit MAX_TOKENS limit! Output might be truncated.',
       );
     }
+    const rawText = this.extractTextFromCandidate(candidate);
+    const targetRound = ctx.targetRound || ctx.round + 1;
 
-    const lines = rawText.split('\n');
-    let title = `[${ctx.round}회 분석] 직전 당첨번호와 가장 닮은 이번 주 원픽 & 핵또 활용법!`;
-    let content = rawText;
-
-    const titleLine = lines.find(
-      (l: string) => l.trim().startsWith('# ') || l.trim().startsWith('제목:'),
+    return this.parseTitleAndContent(
+      rawText,
+      `[${targetRound}회 노하우] 핵또 AI ONE-PICK & 날씨 유사도 분석`,
     );
-    if (titleLine) {
-      title = titleLine.replace(/^\s*(?:#\s*|제목:\s*)/, '').trim();
-      content = lines
-        .filter((l: string) => l !== titleLine)
-        .join('\n')
-        .trim();
+  }
+
+  async generateQuantAnalysis(
+    meta: QuantAnalysisMetadata,
+    options?: { modelOverride?: string },
+  ): Promise<{ title: string; content: string }> {
+    const prompt = this.buildQuantAnalysisPrompt(meta);
+    const { response } = await this.callGeminiWithRetry(prompt, {
+      modelOverride: options?.modelOverride,
+      timeoutMs: 120000,
+      maxAttempts: 3,
+    });
+
+    const data = await response.json();
+    const candidate = data?.candidates?.[0];
+    if (candidate?.finishReason === 'MAX_TOKENS') {
+      this.logger.warn(
+        'Gemini quant analysis response hit MAX_TOKENS limit! Output might be truncated.',
+      );
     }
+    const rawText = this.extractTextFromCandidate(candidate);
 
-    title = this.stripMarkdown(title);
-    content = this.stripMarkdown(content);
-
-    return { title, content };
+    return this.parseTitleAndContent(
+      rawText,
+      `[${meta.round}회 정량 분석] AC·홀짝 흐름 및 ${meta.nextRound}회 수학적 예측`,
+    );
   }
 
   /**
@@ -1361,31 +1616,19 @@ ${top3DescriptionLines.join('\n')}
     const apiKey = this.apiKey || process.env.GEMINI_API_KEY;
     if (!apiKey) return null;
 
-    let response: Response | null = null;
     try {
-      response = await this.callGeminiApi(
-        this.primaryModel,
-        apiKey,
-        prompt,
-        15000,
-      );
+      const { response } = await this.callGeminiWithRetry(prompt, {
+        timeoutMs: 15000,
+        maxAttempts: 3,
+      });
+      const data = await response.json();
+      const rawText: string =
+        data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) return null;
+      return JSON.parse(jsonMatch[0]) as T;
     } catch {
-      if (this.fallbackModel !== this.primaryModel) {
-        response = await this.callGeminiApi(
-          this.fallbackModel,
-          apiKey,
-          prompt,
-          15000,
-        );
-      }
+      return null;
     }
-
-    if (!response || !response.ok) return null;
-    const data = await response.json();
-    const rawText: string =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return null;
-    return JSON.parse(jsonMatch[0]) as T;
   }
 }

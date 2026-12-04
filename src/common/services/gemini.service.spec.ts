@@ -1,4 +1,5 @@
 import {
+  GeminiRetryExhaustedError,
   GeminiService,
   SHORTS_SERIES_LABELS,
   SHORTS_TITLE_HASHTAGS,
@@ -111,7 +112,7 @@ describe('GeminiService', () => {
     global.fetch = globalFetch;
   });
 
-  it('should fall back to fallbackModel when primary model throws timeout error', async () => {
+  it('should retry gemini-3.8-flash up to 3 times on timeout without falling back to gemini-3.5-flash', async () => {
     const globalFetch = global.fetch;
     process.env.GEMINI_API_KEY = 'test-key';
     process.env.GEMINI_MODEL = 'gemini-3.8-flash';
@@ -128,8 +129,11 @@ describe('GeminiService', () => {
       ],
     };
 
-    (global as any).fetch = jest
+    const mockFetch = jest
       .fn()
+      .mockRejectedValueOnce(
+        new Error('The operation was aborted due to timeout'),
+      )
       .mockRejectedValueOnce(
         new Error('The operation was aborted due to timeout'),
       )
@@ -137,16 +141,17 @@ describe('GeminiService', () => {
         ok: true,
         json: jest.fn().mockResolvedValue(mockSuccessResponse),
       });
+    (global as any).fetch = mockFetch;
 
     const result = await serviceWithCustom.generateBriefing({
       round: 1150,
+      targetRound: 1151,
       winningNumbers: [1, 2, 3, 4, 5, 6],
       bonusNumber: 7,
       oddEvenRatio: '3:3',
       sumRange: 21,
-      analyzedGames: [],
       bestPickGame: {
-        label: '게임 A',
+        label: 'AI ONE-PICK',
         numbers: [1, 2, 3, 4, 5, 6],
         sourceName: '테스트 알고리즘',
         reason: '동일',
@@ -155,7 +160,49 @@ describe('GeminiService', () => {
 
     expect(result.title).toBe('성공 타이틀');
     expect(result.content).toBe('성공 본문입니다.');
-    expect((global as any).fetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    for (const call of mockFetch.mock.calls) {
+      expect(call[0]).toContain('models/gemini-3.8-flash:generateContent');
+      expect(call[0]).not.toContain('gemini-3.5-flash');
+    }
+
+    global.fetch = globalFetch;
+    delete process.env.GEMINI_MODEL;
+  });
+
+  it('should throw GeminiRetryExhaustedError after 3 failed attempts on gemini-3.8-flash', async () => {
+    const globalFetch = global.fetch;
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.GEMINI_MODEL = 'gemini-3.8-flash';
+
+    const serviceWithCustom = new GeminiService();
+    const mockFetch = jest
+      .fn()
+      .mockRejectedValue(new Error('The operation was aborted due to timeout'));
+    (global as any).fetch = mockFetch;
+
+    await expect(
+      serviceWithCustom.generateBriefing({
+        round: 1150,
+        targetRound: 1151,
+        winningNumbers: [1, 2, 3, 4, 5, 6],
+        bonusNumber: 7,
+        oddEvenRatio: '3:3',
+        sumRange: 21,
+        bestPickGame: {
+          label: 'AI ONE-PICK',
+          numbers: [1, 2, 3, 4, 5, 6],
+          sourceName: '테스트 알고리즘',
+          reason: '동일',
+        },
+      }),
+    ).rejects.toThrow(GeminiRetryExhaustedError);
+
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    for (const call of mockFetch.mock.calls) {
+      expect(call[0]).toContain('models/gemini-3.8-flash:generateContent');
+      expect(call[0]).not.toContain('gemini-3.5-flash');
+    }
 
     global.fetch = globalFetch;
     delete process.env.GEMINI_MODEL;

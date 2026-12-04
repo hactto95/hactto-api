@@ -6,6 +6,7 @@ import { FetchRecentWinningNumberCommand } from '../../modules/number/applicatio
 import { FetchWinningShopsCommand } from '../../modules/number/application/commands/fetch-winning-shops.command';
 import { AnalyzeCommand } from '../../modules/lottery-analysis/application/commands/analyze.command';
 import { PublishAiWeeklyBriefingCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-weekly-briefing.command';
+import { PublishAiQuantAnalysisCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-quant-analysis.command';
 import { GenerateShortsJobCommand } from '../../modules/youtube-shorts/application/commands/generate-shorts-job.command';
 import { KmaWeatherService } from '../../modules/youtube-shorts/infrastructure/services/kma-weather.service';
 import { ShortsDayType, ShortsJobStatus } from '../../generated/prisma/client';
@@ -490,22 +491,45 @@ export class TaskService {
     }
   }
 
-  @Cron(HacttoCronExpression.SUNDAY_AT_10AM, {
+  @Cron(HacttoCronExpression.SATURDAY_AT_2PM, {
     timeZone: 'Asia/Seoul',
   })
   async publishWeeklyAiBriefing() {
     if (process.env.AI_AUTO_POST_ENABLED === 'false') {
       this.logger.log(
-        'AI_AUTO_POST_ENABLED is false. Skipping weekly AI briefing.',
+        'AI_AUTO_POST_ENABLED is false. Skipping Saturday AI knowhow briefing.',
       );
       return;
     }
 
-    this.logger.debug('🤖 Triggering Sunday 10:00 AM AI Weekly Briefing...');
+    this.logger.debug(
+      '🤖 Triggering Saturday 14:00 KST AI Knowhow Briefing (AI ONE-PICK & Weather)...',
+    );
     try {
       await this.commandBus.execute(new PublishAiWeeklyBriefingCommand());
     } catch (error) {
-      this.logger.error('Failed to publish weekly AI briefing:', error);
+      this.logger.error('Failed to publish Saturday AI briefing:', error);
+    }
+  }
+
+  @Cron(HacttoCronExpression.SUNDAY_AT_2PM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async publishSundayAiQuantAnalysis() {
+    if (process.env.AI_AUTO_POST_ENABLED === 'false') {
+      this.logger.log(
+        'AI_AUTO_POST_ENABLED is false. Skipping Sunday AI quant analysis.',
+      );
+      return;
+    }
+
+    this.logger.debug(
+      '📊 Triggering Sunday 14:00 KST AI Quantitative Analysis Report...',
+    );
+    try {
+      await this.commandBus.execute(new PublishAiQuantAnalysisCommand());
+    } catch (error) {
+      this.logger.error('Failed to publish Sunday AI quant analysis:', error);
     }
   }
 
