@@ -29,6 +29,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { LottoOcrService } from '../application/lotto-ocr.service';
 import { RedisService } from '../../../helpers/redis/application/redis.service';
+import {
+  AI_POST_TYPES,
+  WeeklyKnowhowMetadata,
+  buildYoutubeShortsUrl,
+} from '../../lottery-analysis/domain/types/ai-post-metadata.types';
 
 @ApiTags('- Board')
 @Controller('user/board')
@@ -237,10 +242,33 @@ export class BoardController {
       likes: undefined,
     }));
 
+    // Unidirectional Read-through: enrich missing youtubeVideoId on detail view only
+    let resolvedAiMetadata = post.aiMetadata;
+    if (post.aiPostType === AI_POST_TYPES.WEEKLY_KNOWHOW && post.aiMetadata) {
+      try {
+        const parsed = JSON.parse(post.aiMetadata) as WeeklyKnowhowMetadata;
+        const ws = parsed?.weatherSimilarity;
+        if (ws && !ws.youtubeVideoId && ws.satShortsJobId) {
+          const satJob = await prisma.youtubeShortsJob.findUnique({
+            where: { id: ws.satShortsJobId },
+            select: { youtubeVideoId: true },
+          });
+          if (satJob?.youtubeVideoId) {
+            ws.youtubeVideoId = satJob.youtubeVideoId;
+            ws.youtubeShortsUrl = buildYoutubeShortsUrl(satJob.youtubeVideoId);
+            resolvedAiMetadata = JSON.stringify(parsed);
+          }
+        }
+      } catch {
+        // Keep original aiMetadata string if malformed
+      }
+    }
+
     return {
       success: true,
       data: {
         ...post,
+        aiMetadata: resolvedAiMetadata,
         viewCount: currentViewCount,
         isLiked,
         likes: undefined,

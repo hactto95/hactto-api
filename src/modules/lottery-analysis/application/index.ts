@@ -14,6 +14,7 @@ import { GetAlgorithmTypeHandler } from './query-handlers/get-algorithm-type.han
 import { FetchAlgorithmHandler } from './command-handlers/fetch-algorithm.hanlder';
 import { UpdateAlgorithmHandler } from './command-handlers/update-algorithm.handler';
 import { PublishAiWeeklyBriefingHandler } from './command-handlers/publish-ai-weekly-briefing.handler';
+import { PublishAiQuantAnalysisHandler } from './command-handlers/publish-ai-quant-analysis.handler';
 import { AlgorithmFetchedHandler } from './event-handlers/algorithm-fetched.handler';
 import { PredictionAnalyzedHandler } from './event-handlers/prediction-analyzed.handler';
 import { AnalysisCreatedHandler } from './event-handlers/analysis-created.handler';
@@ -25,6 +26,7 @@ export const CommandHandlers = [
   FetchAlgorithmHandler,
   UpdateAlgorithmHandler,
   PublishAiWeeklyBriefingHandler,
+  PublishAiQuantAnalysisHandler,
 ];
 
 export const QueryHandlers = [

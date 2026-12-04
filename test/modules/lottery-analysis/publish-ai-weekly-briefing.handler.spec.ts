@@ -101,18 +101,21 @@ describe('PublishAiWeeklyBriefingHandler', () => {
     expect(result.postId).toBe(999);
     expect(prisma.post.update).toHaveBeenCalledWith({
       where: { id: 999 },
-      data: {
+      data: expect.objectContaining({
         title: '새로운 완전한 타이틀',
         content: '새로운 완전한 본문',
         isAi: true,
         isAdmin: true,
         category: 'KNOWHOW',
-      },
+        aiPostType: 'WEEKLY_KNOWHOW',
+        aiMetadata: expect.any(String),
+      }),
     });
     expect(slackNotifierService.notifyAiPostPublished).toHaveBeenCalledWith({
       round: 1150,
       title: '새로운 완전한 타이틀',
       postId: 999,
+      postType: 'WEEKLY_KNOWHOW',
     });
   });
 
@@ -144,7 +147,7 @@ describe('PublishAiWeeklyBriefingHandler', () => {
     expect(result.success).toBe(true);
     expect(result.postId).toBe(100);
     expect(prisma.post.create).toHaveBeenCalledWith({
-      data: {
+      data: expect.objectContaining({
         userId: 'AI_AGENT',
         category: 'KNOWHOW',
         title: '테스트 타이틀',
@@ -152,12 +155,15 @@ describe('PublishAiWeeklyBriefingHandler', () => {
         lottoRound: 1150,
         isAdmin: true,
         isAi: true,
-      },
+        aiPostType: 'WEEKLY_KNOWHOW',
+        aiMetadata: expect.any(String),
+      }),
     });
     expect(slackNotifierService.notifyAiPostPublished).toHaveBeenCalledWith({
       round: 1150,
       title: '테스트 타이틀',
       postId: 100,
+      postType: 'WEEKLY_KNOWHOW',
     });
   });
 });
