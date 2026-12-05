@@ -38,6 +38,10 @@ export class PremiumSlipAnalysisController {
       throw new BadRequestException('User ID가 필요합니다.');
     }
 
-    return this.premiumSlipAnalysisService.analyzeSlip(userId, dto.prediction);
+    return this.premiumSlipAnalysisService.analyzeSlip(
+      userId,
+      dto.prediction,
+      dto.alias,
+    );
   }
 }

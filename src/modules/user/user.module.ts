@@ -12,6 +12,9 @@ import { CommandHandlers, QueryHandlers } from './application';
 import { PersonalAnalysisController } from './presentation/personal-analysis.controller';
 import { BadWordsService } from './application/bad-words.service';
 import { PersonalPredictionController } from './presentation/personal-prediction.controller';
+import { ArchiveController } from './presentation/archive.controller';
+import { ArchiveService } from './application/archive.service';
+import { PersonalAnalysisAutoSaveService } from './application/personal-analysis-autosave.service';
 import { USER_REPOSITORY_TOKEN } from './domain/ports/user.port';
 import { InfraUserRepository } from './infrastructure/adapters/infra-user.repository';
 import { UserController } from './presentation/user.controller';
@@ -33,6 +36,7 @@ import { AuthModule } from '../auth/auth.module';
   controllers: [
     PersonalAnalysisController,
     PersonalPredictionController,
+    ArchiveController,
     UserController,
     PaymentController,
     BoardController,
@@ -68,6 +72,8 @@ import { AuthModule } from '../auth/auth.module';
     PortoneClient,
     LottoOcrService,
     BadWordsService,
+    PersonalAnalysisAutoSaveService,
+    ArchiveService,
     ...CommandHandlers,
     ...QueryHandlers,
   ],
@@ -80,6 +86,8 @@ import { AuthModule } from '../auth/auth.module';
     PAYMENT_REPOSITORY_TOKEN,
     PortoneClient,
     BadWordsService,
+    PersonalAnalysisAutoSaveService,
+    ArchiveService,
   ],
 })
 export class UserModule {}
