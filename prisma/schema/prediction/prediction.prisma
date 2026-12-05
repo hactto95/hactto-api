@@ -9,6 +9,7 @@ model Prediction {
   weights       String // 가중치 SET
   numbers       String // 당첨번호 SET
   userId        String? @map("user_id")
+  alias         String? @db.VarChar(40)
   insight       Json?   @map("insight")
   chargedHon    Int     @default(0) @map("charged_hon")
   listPriceHon  Int     @default(0) @map("list_price_hon")
@@ -19,6 +20,7 @@ model Prediction {
   createdAt DateTime @default(now()) @map("created_at")
 
   predictionAnalysis PredictionAnalysis?
+  folderItems        ArchiveFolderItem[]
 
   @@index([userId, algorithmType, createdAt])
   @@map("prediction")

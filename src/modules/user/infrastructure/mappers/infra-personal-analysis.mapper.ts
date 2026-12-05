@@ -93,6 +93,7 @@ export class InfraPersonalAnalysisMapper {
       premiumInsight: entity.premiumInsight
         ? JSON.stringify(entity.premiumInsight)
         : null,
+      upgradedAt: null,
     };
   }
 }

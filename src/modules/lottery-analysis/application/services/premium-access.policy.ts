@@ -8,6 +8,7 @@ import { DomainAlgorithm } from '../../domain/aggregates/algorithm.entity';
 
 export const PREMIUM_SLIP_ANALYSIS_FEATURE_CODE = 'PREMIUM_SLIP_ANALYSIS';
 export const PREMIUM_SLIP_ANALYSIS_HON = 10;
+export const PREMIUM_SLIP_UPGRADE_HON = 5;
 
 export type PremiumChargeMode = 'HON' | 'SUBSCRIBER_EXEMPT';
 
