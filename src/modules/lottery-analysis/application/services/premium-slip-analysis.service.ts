@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
 import { CommandBus } from '@nestjs/cqrs';
 import { plainToClass } from 'class-transformer';
 import {
@@ -9,9 +14,11 @@ import { HonService } from '../../../user/application/hon.service';
 import {
   PREMIUM_SLIP_ANALYSIS_FEATURE_CODE,
   PREMIUM_SLIP_ANALYSIS_HON,
+  PREMIUM_SLIP_UPGRADE_HON,
   PremiumAccessPolicy,
   PremiumAccessStatus,
 } from './premium-access.policy';
+import { PersonalAnalysisAutoSaveService } from '../../../user/application/personal-analysis-autosave.service';
 import { RedisService } from '../../../../helpers/redis/application/redis.service';
 import {
   LottoSlipPatternAnalyzer,
@@ -25,6 +32,9 @@ import { DomainPersonalAnalysis } from '../../../user/domain/aggregates/personal
 import { AnalyzePersonalPredictionResponseDto } from '../../../user/presentation/dtos/responses/analyze-personal-prediction-response.dto';
 
 export interface PremiumSlipAnalysisResult {
+  id: number;
+  episode: number;
+  upgraded: boolean;
   numbers: number[];
   analysis: AnalyzePersonalPredictionResponseDto;
   geometry: SlipGeometryAnalysis;
@@ -45,11 +55,13 @@ export class PremiumSlipAnalysisService {
     private readonly honService: HonService,
     private readonly premiumAccessPolicy: PremiumAccessPolicy,
     private readonly redisService: RedisService,
+    private readonly autoSaveService: PersonalAnalysisAutoSaveService,
   ) {}
 
   async analyzeSlip(
     userId: string,
     prediction: number[],
+    alias?: string,
   ): Promise<PremiumSlipAnalysisResult> {
     if (!userId) {
       throw new BadRequestException('User ID가 필요합니다.');
@@ -79,10 +91,31 @@ export class PremiumSlipAnalysisService {
     await this.redisService.set(lockKey, '1', 15);
 
     try {
+      // 0. Resolve current episode & check existing analysis (normal -> 5 HON upgrade, premium -> 409)
+      const targetEpisode = await this.autoSaveService.resolveTargetEpisode();
+      const existing = await this.autoSaveService.findExistingInEpisode(
+        userId,
+        targetEpisode,
+        sortedNumbers,
+      );
+      if (existing?.isPremium) {
+        throw new ConflictException({
+          message: '이번 회차에 이미 PREMIUM 분석까지 완료한 조합입니다.',
+          code: 'ALREADY_PREMIUM_ANALYZED',
+          existingId: existing.id,
+          isPremium: true,
+        });
+      }
+
+      const isUpgrade = Boolean(existing && !existing.isPremium);
+      const listHon = isUpgrade
+        ? PREMIUM_SLIP_UPGRADE_HON
+        : PREMIUM_SLIP_ANALYSIS_HON;
+
       // 1. Policy & balance pre-check BEFORE heavy computation
       const decision = await this.premiumAccessPolicy.evaluateSlipAnalysis(
         userId,
-        PREMIUM_SLIP_ANALYSIS_HON,
+        listHon,
       );
       if (decision.chargeMode === 'HON' && decision.requiredHon > 0) {
         await this.honService.ensureSufficientHon(userId, decision.requiredHon);
@@ -115,25 +148,50 @@ export class PremiumSlipAnalysisService {
         personalAnalysis,
       );
 
-      // 3. Re-verify quota & deduct HON atomically ONLY after computation succeeds
+      // 3. Persist auto-save / in-place upgrade, then deduct HON atomically (rollback DB on HON failure)
+      const persisted = await this.autoSaveService.persistPremiumResult({
+        userId,
+        episode: targetEpisode,
+        sortedNumbers,
+        personalAnalysis,
+        geometry,
+        insight,
+        existingId: existing ? existing.id : null,
+        alias,
+      });
+
       let chargedHon = 0;
       if (decision.chargeMode === 'HON' && decision.requiredHon > 0) {
-        await this.premiumAccessPolicy.evaluateSlipAnalysis(
-          userId,
-          decision.requiredHon,
-        );
-        chargedHon = await this.honService.deductHon(
-          userId,
-          decision.requiredHon,
-          '로또용지 PREMIUM 심층 분석',
-          false,
-          PREMIUM_SLIP_ANALYSIS_FEATURE_CODE,
-        );
+        try {
+          await this.premiumAccessPolicy.evaluateSlipAnalysis(
+            userId,
+            decision.requiredHon,
+          );
+          chargedHon = await this.honService.deductHon(
+            userId,
+            decision.requiredHon,
+            isUpgrade
+              ? '로또용지 PREMIUM 업그레이드'
+              : '로또용지 PREMIUM 심층 분석',
+            false,
+            PREMIUM_SLIP_ANALYSIS_FEATURE_CODE,
+          );
+        } catch (err) {
+          await this.autoSaveService.rollbackPremiumPersist(
+            persisted.id,
+            persisted.upgraded,
+          );
+          await this.autoSaveService.invalidateUserArchiveCaches(userId);
+          throw err;
+        }
       }
 
       const premiumAccess = await this.premiumAccessPolicy.getStatus(userId);
 
       return {
+        id: persisted.id,
+        episode: targetEpisode,
+        upgraded: persisted.upgraded,
         numbers: sortedNumbers,
         analysis,
         geometry,

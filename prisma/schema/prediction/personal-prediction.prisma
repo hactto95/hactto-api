@@ -1,19 +1,22 @@
 model PersonalPrediction {
   id Int @id @default(autoincrement())
 
-  userId  String @map("user_id") // 방문자 식별자
+  userId  String  @map("user_id") // 방문자 식별자
   episode Int
-  pp1WnNo Int    @map("pp1_wn_no")
-  pp2WnNo Int    @map("pp2_wn_no")
-  pp3WnNo Int    @map("pp3_wn_no")
-  pp4WnNo Int    @map("pp4_wn_no")
-  pp5WnNo Int    @map("pp5_wn_no")
-  pp6WnNo Int    @map("pp6_wn_no")
+  alias   String? @db.VarChar(40)
+  pp1WnNo Int     @map("pp1_wn_no")
+  pp2WnNo Int     @map("pp2_wn_no")
+  pp3WnNo Int     @map("pp3_wn_no")
+  pp4WnNo Int     @map("pp4_wn_no")
+  pp5WnNo Int     @map("pp5_wn_no")
+  pp6WnNo Int     @map("pp6_wn_no")
 
-  winningNumber    WinningNumber     @relation(fields: [episode], references: [episode])
-  personalAnalysis PersonalAnalysis? // 1:1 분석 결과
+  winningNumber    WinningNumber       @relation(fields: [episode], references: [episode])
+  personalAnalysis PersonalAnalysis?   // 1:1 분석 결과
+  folderItems      ArchiveFolderItem[]
 
   createdAt DateTime @default(now()) @map("created_at")
 
+  @@index([userId, episode])
   @@map("personal_prediction")
 }

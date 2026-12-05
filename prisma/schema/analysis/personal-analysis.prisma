@@ -36,11 +36,12 @@ model PersonalAnalysis {
   win3          Int // 3등 횟수
   win4            Int     // 4등 횟수
   win5            Int     // 5등 횟수
-  isPremium       Boolean @default(false) @map("is_premium")
-  premiumGeometry String? @db.Text @map("premium_geometry")
-  premiumInsight  String? @db.Text @map("premium_insight")
+  isPremium       Boolean   @default(false) @map("is_premium")
+  premiumGeometry String?   @db.Text @map("premium_geometry")
+  premiumInsight  String?   @db.Text @map("premium_insight")
+  upgradedAt      DateTime? @map("upgraded_at")
 
-  personalPrediction PersonalPrediction @relation(fields: [id], references: [id])
+  personalPrediction PersonalPrediction @relation(fields: [id], references: [id], onDelete: Cascade)
 
   @@map("personal_analysis")
 }

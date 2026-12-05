@@ -101,6 +101,7 @@ export class InfraPredictionMapper {
       weights: JSON.stringify(entity.weights.toValues()),
       numbers: JSON.stringify(mappedObject),
       userId: entity.userId ?? null,
+      alias: null,
       insight: (entity.insight as any) ?? null,
       chargedHon: entity.chargedHon ?? 0,
       listPriceHon: entity.listPriceHon ?? entity.algorithm.complexity ?? 0,

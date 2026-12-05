@@ -1,0 +1,44 @@
+/**
+ * 마이페이지 아카이빙 사용자 커스텀 폴더 (N-depth 트리 구조 지원)
+ */
+model ArchiveFolder {
+  id        Int                 @id @default(autoincrement())
+  userId    String              @map("user_id")
+  parentId  Int?                @map("parent_id")
+  name      String              @db.VarChar(30)
+  color     String              @default("cyan") @db.VarChar(20)
+  sortOrder Int                 @default(0) @map("sort_order")
+  createdAt DateTime            @default(now()) @map("created_at")
+  updatedAt DateTime            @updatedAt @map("updated_at")
+
+  parent   ArchiveFolder?      @relation("ArchiveFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children ArchiveFolder[]     @relation("ArchiveFolderTree")
+  items    ArchiveFolderItem[]
+
+  @@index([userId, parentId, name])
+  @@index([userId, parentId, sortOrder])
+  @@map("archive_folder")
+}
+
+/**
+ * 아카이빙 폴더 <-> 예측(알고리즘/개인분석) M:N 매핑 테이블
+ */
+model ArchiveFolderItem {
+  id                   Int                 @id @default(autoincrement())
+  folderId             Int                 @map("folder_id")
+  userId               String              @map("user_id")
+  itemType             String              @map("item_type") @db.VarChar(16)
+  predictionId         Int?                @map("prediction_id")
+  personalPredictionId Int?                @map("personal_prediction_id")
+  createdAt            DateTime            @default(now()) @map("created_at")
+
+  folder             ArchiveFolder       @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  prediction         Prediction?         @relation(fields: [predictionId], references: [id], onDelete: Cascade)
+  personalPrediction PersonalPrediction? @relation(fields: [personalPredictionId], references: [id], onDelete: Cascade)
+
+  @@unique([folderId, predictionId])
+  @@unique([folderId, personalPredictionId])
+  @@index([userId, folderId])
+  @@index([userId, itemType])
+  @@map("archive_folder_item")
+}

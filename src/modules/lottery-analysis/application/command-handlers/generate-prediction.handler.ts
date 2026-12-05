@@ -129,6 +129,7 @@ export class GeneratePredictionHandler implements ICommandHandler<GeneratePredic
       created.listPriceHon = algorithmType.complexity;
 
       await this.redisService.del(`user:${command.userId}:predictions:history`);
+      await this.redisService.del(`user:${command.userId}:archive`);
 
       const prediction = this.publisher.mergeObjectContext(created);
 
