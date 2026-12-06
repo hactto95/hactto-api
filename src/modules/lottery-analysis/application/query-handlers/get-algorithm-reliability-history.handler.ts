@@ -66,7 +66,8 @@ export class GetAlgorithmReliabilityHistoryHandler implements IQueryHandler<GetA
       },
     );
 
-    // 4. Sort by episode asc (chronological) to return latest 20 rounds
-    return results.sort((a, b) => a.episode - b.episode).slice(-20);
+    // 4. Sort by episode asc (chronological) and slice by requested limit (clamped 5..100)
+    const safeLimit = Math.min(Math.max(query.limit || 20, 5), 100);
+    return results.sort((a, b) => a.episode - b.episode).slice(-safeLimit);
   }
 }
