@@ -39,6 +39,7 @@ import {
   AI_POST_TYPES,
   WeeklyKnowhowMetadata,
   buildYoutubeShortsUrl,
+  formatWeatherSummary,
 } from '../../lottery-analysis/domain/types/ai-post-metadata.types';
 
 @ApiTags('- Board')
@@ -252,20 +253,60 @@ export class BoardController {
       likes: undefined,
     }));
 
-    // Unidirectional Read-through: enrich missing youtubeVideoId on detail view only
+    // Unidirectional Read-through: enrich missing youtubeVideoId or corrupted [object Object] weather summaries
     let resolvedAiMetadata = post.aiMetadata;
     if (post.aiPostType === AI_POST_TYPES.WEEKLY_KNOWHOW && post.aiMetadata) {
       try {
         const parsed = JSON.parse(post.aiMetadata) as WeeklyKnowhowMetadata;
         const ws = parsed?.weatherSimilarity;
-        if (ws && !ws.youtubeVideoId && ws.satShortsJobId) {
+        const needsYoutubeEnrich = Boolean(ws && !ws.youtubeVideoId);
+        const needsWeatherRepair = Boolean(
+          ws &&
+            (!ws.todayWeather ||
+              ws.todayWeather === '[object Object]' ||
+              typeof ws.todayWeather !== 'string' ||
+              !ws.matchedWeather ||
+              ws.matchedWeather === '[object Object]' ||
+              typeof ws.matchedWeather !== 'string'),
+        );
+        if (
+          ws &&
+          ws.satShortsJobId &&
+          (needsYoutubeEnrich || needsWeatherRepair)
+        ) {
           const satJob = await prisma.youtubeShortsJob.findUnique({
             where: { id: ws.satShortsJobId },
-            select: { youtubeVideoId: true },
+            select: {
+              youtubeVideoId: true,
+              manifestJson: needsWeatherRepair,
+            },
           });
-          if (satJob?.youtubeVideoId) {
+          let mutated = false;
+          if (needsYoutubeEnrich && satJob?.youtubeVideoId) {
             ws.youtubeVideoId = satJob.youtubeVideoId;
             ws.youtubeShortsUrl = buildYoutubeShortsUrl(satJob.youtubeVideoId);
+            mutated = true;
+          }
+          if (needsWeatherRepair && satJob?.manifestJson) {
+            const manifest = JSON.parse(satJob.manifestJson) as {
+              weather?: { todayWeather?: unknown; matchedWeather?: unknown };
+            };
+            const formattedToday = formatWeatherSummary(
+              manifest?.weather?.todayWeather,
+            );
+            const formattedMatched = formatWeatherSummary(
+              manifest?.weather?.matchedWeather,
+            );
+            if (formattedToday) {
+              ws.todayWeather = formattedToday;
+              mutated = true;
+            }
+            if (formattedMatched) {
+              ws.matchedWeather = formattedMatched;
+              mutated = true;
+            }
+          }
+          if (mutated) {
             resolvedAiMetadata = JSON.stringify(parsed);
           }
         }
