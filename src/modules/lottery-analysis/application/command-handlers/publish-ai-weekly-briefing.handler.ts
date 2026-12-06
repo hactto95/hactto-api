@@ -24,6 +24,7 @@ import {
   AI_POST_TYPES,
   WeeklyKnowhowMetadata,
   buildYoutubeShortsUrl,
+  formatWeatherSummary,
 } from '../../domain/types/ai-post-metadata.types';
 
 @CommandHandler(PublishAiWeeklyBriefingCommand)
@@ -417,10 +418,10 @@ export class PublishAiWeeklyBriefingHandler implements ICommandHandler<PublishAi
           youtubeVideoId,
           youtubeShortsUrl,
           todayDate: String(weather.todayDate || ''),
-          todayWeather: String(weather.todayWeather || ''),
+          todayWeather: formatWeatherSummary(weather.todayWeather),
           matchedEpisode: Number(weather.matchedEpisode),
           matchedDate: String(weather.matchedDate || ''),
-          matchedWeather: String(weather.matchedWeather || ''),
+          matchedWeather: formatWeatherSummary(weather.matchedWeather),
           similarityPercent: Number(weather.similarityPercent || 0),
           matchedWinningNumbers,
           matchedBonusNumber: Number(weather.matchedBonusNumber || 0),

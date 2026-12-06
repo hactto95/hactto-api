@@ -28,6 +28,11 @@ describe('BoardController - View Count & Sorting', () => {
     setNx: jest.Mock;
     validateMasterKey: jest.Mock;
   };
+  let mockPostArchiveLinkService: {
+    resolveNewArchiveSnapshots: jest.Mock;
+    buildUpdateDiff: jest.Mock;
+    enrichWithMatchResults: jest.Mock;
+  };
 
   const samplePost = {
     id: 42,
@@ -66,10 +71,19 @@ describe('BoardController - View Count & Sorting', () => {
       validateMasterKey: jest.fn().mockResolvedValue(false),
     };
 
+    mockPostArchiveLinkService = {
+      resolveNewArchiveSnapshots: jest.fn().mockResolvedValue([]),
+      buildUpdateDiff: jest
+        .fn()
+        .mockResolvedValue({ deleteIds: [], createSnapshots: [] }),
+      enrichWithMatchResults: jest.fn().mockResolvedValue([]),
+    };
+
     controller = new BoardController(
       mockRequestParser as any,
       mockLottoOcrService as any,
       mockRedisService as any,
+      mockPostArchiveLinkService as any,
     );
   });
 

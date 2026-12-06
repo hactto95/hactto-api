@@ -96,3 +96,40 @@ export function buildYoutubeShortsUrl(
   if (!youtubeVideoId || !youtubeVideoId.trim()) return null;
   return `https://www.youtube.com/shorts/${youtubeVideoId.trim()}`;
 }
+
+export function formatWeatherSummary(raw: unknown): string {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    return trimmed === '[object Object]' ? '' : trimmed;
+  }
+  if (!raw || typeof raw !== 'object') return '';
+
+  const obj = raw as {
+    conditionLabel?: unknown;
+    minTemp?: unknown;
+    maxTemp?: unknown;
+    avgHumidity?: unknown;
+  };
+  const parts: string[] = [];
+  if (typeof obj.conditionLabel === 'string' && obj.conditionLabel.trim()) {
+    parts.push(obj.conditionLabel.trim());
+  }
+  const hasMin = typeof obj.minTemp === 'number' && Number.isFinite(obj.minTemp);
+  const hasMax = typeof obj.maxTemp === 'number' && Number.isFinite(obj.maxTemp);
+  if (hasMin && hasMax) {
+    parts.push(
+      `최저 ${(obj.minTemp as number).toFixed(1)}°C / 최고 ${(obj.maxTemp as number).toFixed(1)}°C`,
+    );
+  } else if (hasMin) {
+    parts.push(`최저 ${(obj.minTemp as number).toFixed(1)}°C`);
+  } else if (hasMax) {
+    parts.push(`최고 ${(obj.maxTemp as number).toFixed(1)}°C`);
+  }
+  if (
+    typeof obj.avgHumidity === 'number' &&
+    Number.isFinite(obj.avgHumidity)
+  ) {
+    parts.push(`습도 ${Math.round(obj.avgHumidity)}%`);
+  }
+  return parts.join(' · ');
+}

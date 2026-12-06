@@ -28,6 +28,7 @@ import { PortoneClient } from './infrastructure/clients/portone.client';
 import { PaymentController } from './presentation/payment.controller';
 import { BoardController } from './presentation/board.controller';
 import { LottoOcrService } from './application/lotto-ocr.service';
+import { PostArchiveLinkService } from './application/post-archive-link.service';
 import {} from './presentation/policy.controller';
 import { AuthModule } from '../auth/auth.module';
 
@@ -71,6 +72,7 @@ import { AuthModule } from '../auth/auth.module';
     PaymentService,
     PortoneClient,
     LottoOcrService,
+    PostArchiveLinkService,
     BadWordsService,
     PersonalAnalysisAutoSaveService,
     ArchiveService,
@@ -88,6 +90,7 @@ import { AuthModule } from '../auth/auth.module';
     BadWordsService,
     PersonalAnalysisAutoSaveService,
     ArchiveService,
+    PostArchiveLinkService,
   ],
 })
 export class UserModule {}
