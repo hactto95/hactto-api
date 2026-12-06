@@ -325,4 +325,100 @@ describe('GoogleTtsService', () => {
     expect(ms).toBeGreaterThanOrEqual(3000);
     expect(ms).toBeLessThanOrEqual(7000);
   });
+
+  describe('Chirp 3 HD & Job-level fallback', () => {
+    it('omits audioConfig.pitch for Chirp3-HD voices and includes pitch for Neural2 voices', async () => {
+      process.env.GOOGLE_TTS_API_KEY = 'test-key';
+      const fakeMp3Base64 = buildSyntheticMpeg2Mp3Buffer(50, true).toString(
+        'base64',
+      );
+      const capturedBodies: any[] = [];
+
+      global.fetch = jest.fn().mockImplementation(async (_url, init) => {
+        capturedBodies.push(JSON.parse(init.body as string));
+        return {
+          ok: true,
+          json: async () => ({ audioContent: fakeMp3Base64 }),
+        } as unknown as Response;
+      });
+
+      await service.synthesizeSingleScene(
+        {
+          id: 's1',
+          type: 'BODY',
+          narration: '핵또 테스트입니다.',
+          subtitle: '테스트',
+        },
+        'ko-KR-Chirp3-HD-Puck',
+        'test-key',
+      );
+      await service.synthesizeSingleScene(
+        {
+          id: 's2',
+          type: 'BODY',
+          narration: '핵또 테스트입니다.',
+          subtitle: '테스트',
+        },
+        'ko-KR-Neural2-C',
+        'test-key',
+      );
+
+      expect(capturedBodies[0].voice.name).toBe('ko-KR-Chirp3-HD-Puck');
+      expect(capturedBodies[0].audioConfig).not.toHaveProperty('pitch');
+      expect(capturedBodies[1].voice.name).toBe('ko-KR-Neural2-C');
+      expect(capturedBodies[1].audioConfig.pitch).toBe(0.0);
+    });
+
+    it('falls back at Job level to ko-KR-Neural2-C when any Chirp3-HD scene fails (no Chimera Voice)', async () => {
+      process.env.GOOGLE_TTS_API_KEY = 'test-key';
+      const fakeMp3Base64 = buildSyntheticMpeg2Mp3Buffer(50, true).toString(
+        'base64',
+      );
+      const requestedVoices: string[] = [];
+      let chirpCallCount = 0;
+
+      global.fetch = jest.fn().mockImplementation(async (_url, init) => {
+        const body = JSON.parse(init.body as string);
+        requestedVoices.push(body.voice.name);
+        if (body.voice.name.includes('Chirp3-HD')) {
+          chirpCallCount += 1;
+          if (chirpCallCount === 2) {
+            return {
+              ok: false,
+              status: 503,
+              text: async () => 'Service Unavailable',
+            } as unknown as Response;
+          }
+        }
+        return {
+          ok: true,
+          json: async () => ({ audioContent: fakeMp3Base64 }),
+        } as unknown as Response;
+      });
+
+      const result = await service.synthesizeScenes(
+        [
+          {
+            id: 's1',
+            type: 'INTRO',
+            narration: '첫 번째 씬입니다.',
+            subtitle: '씬1',
+          },
+          {
+            id: 's2',
+            type: 'BODY',
+            narration: '두 번째 씬입니다.',
+            subtitle: '씬2',
+          },
+        ],
+        { voiceName: 'ko-KR-Chirp3-HD-Puck' },
+      );
+
+      expect(result.ttsVoice).toBe('ko-KR-Neural2-C');
+      const neuralCalls = requestedVoices.filter(
+        (v) => v === 'ko-KR-Neural2-C',
+      );
+      expect(neuralCalls).toHaveLength(3);
+    });
+  });
 });

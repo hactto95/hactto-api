@@ -1,4 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
+import {
+  DEFAULT_FALLBACK_TTS_VOICE,
+  getDefaultTtsVoiceForDayType,
+  isChirp3HdVoice,
+} from '../../domain/constants/tts-voices.constants';
 
 export interface ShortsSceneInput {
   id: string;
@@ -23,6 +28,12 @@ export interface SynthesizedShortsAudioResult {
   scenes: SynthesizedSceneManifest[];
   totalFrames: number;
   totalDurationMs: number;
+  ttsVoice: string;
+}
+
+export interface SynthesizeScenesOptions {
+  voiceName?: string;
+  dayType?: string;
 }
 
 export const HACTTO_WEEKLY_INTRO_ID = 'scene-weekly-intro';
@@ -101,10 +112,13 @@ export class GoogleTtsService {
    */
   async synthesizeScenes(
     inputScenes: ShortsSceneInput[],
+    options?: SynthesizeScenesOptions,
   ): Promise<SynthesizedShortsAudioResult> {
     const apiKey =
       process.env.GOOGLE_TTS_API_KEY || process.env.GEMINI_API_KEY || '';
-    const voiceName = process.env.GOOGLE_TTS_VOICE_NAME || 'ko-KR-Neural2-C';
+    const requestedVoice =
+      options?.voiceName?.trim() ||
+      getDefaultTtsVoiceForDayType(options?.dayType);
 
     const normalizedScenes: ShortsSceneInput[] = [...inputScenes];
     const hasWeeklyIntro = normalizedScenes.some(
@@ -135,6 +149,46 @@ export class GoogleTtsService {
       });
     }
 
+    // 가드레일: Chirp 3 HD 호출이 씬 중 하나라도 실패하면 Job 전체를 Neural2-C로 일괄 재합성(키메라 보이스 원천 차단)
+    if (
+      apiKey &&
+      isChirp3HdVoice(requestedVoice) &&
+      requestedVoice !== DEFAULT_FALLBACK_TTS_VOICE
+    ) {
+      try {
+        return await this.synthesizeAllWithVoice(
+          normalizedScenes,
+          requestedVoice,
+          apiKey,
+          true,
+        );
+      } catch (err: any) {
+        this.logger.warn(
+          `Chirp 3 HD (${requestedVoice}) failed during job synthesis; falling back entire job to ${DEFAULT_FALLBACK_TTS_VOICE}: ${err?.message || err}`,
+        );
+        return await this.synthesizeAllWithVoice(
+          normalizedScenes,
+          DEFAULT_FALLBACK_TTS_VOICE,
+          apiKey,
+          false,
+        );
+      }
+    }
+
+    return await this.synthesizeAllWithVoice(
+      normalizedScenes,
+      requestedVoice,
+      apiKey,
+      false,
+    );
+  }
+
+  private async synthesizeAllWithVoice(
+    normalizedScenes: ShortsSceneInput[],
+    voiceName: string,
+    apiKey: string,
+    throwOnTtsError: boolean,
+  ): Promise<SynthesizedShortsAudioResult> {
     const resultScenes: SynthesizedSceneManifest[] = [];
     let currentFrame = 0;
     let totalDurationMs = 0;
@@ -145,6 +199,7 @@ export class GoogleTtsService {
         voiceName,
         apiKey,
         currentFrame,
+        throwOnTtsError,
       );
       resultScenes.push(single);
       currentFrame += single.durationInFrames;
@@ -155,14 +210,16 @@ export class GoogleTtsService {
       scenes: resultScenes,
       totalFrames: currentFrame,
       totalDurationMs,
+      ttsVoice: voiceName,
     };
   }
 
   async synthesizeSingleScene(
     scene: ShortsSceneInput,
-    voiceName = process.env.GOOGLE_TTS_VOICE_NAME || 'ko-KR-Neural2-C',
+    voiceName = process.env.GOOGLE_TTS_VOICE_NAME || DEFAULT_FALLBACK_TTS_VOICE,
     apiKey = process.env.GOOGLE_TTS_API_KEY || process.env.GEMINI_API_KEY || '',
     startFrame = 0,
+    throwOnTtsError = false,
   ): Promise<SynthesizedSceneManifest> {
     // 무음 비주얼 전용 씬(예: 1.2초 주간 스케줄 인트로)은 TTS 호출 없이 정확한 프레임 길이만 산출
     if (!(scene.narration || '').trim()) {
@@ -212,6 +269,9 @@ export class GoogleTtsService {
           }
         }
       } catch (err: any) {
+        if (throwOnTtsError) {
+          throw err;
+        }
         this.logger.warn(
           `Google Cloud TTS failed for scene ${scene.id}, falling back to duration estimation: ${err?.message || err}`,
         );
@@ -275,6 +335,14 @@ export class GoogleTtsService {
   ): Promise<{ audioContent?: string }> {
     const url = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${apiKey}`;
     const normalizedText = normalizeTtsPronunciation(text);
+    const audioConfig: Record<string, any> = {
+      audioEncoding: 'MP3',
+      speakingRate: 1.08,
+    };
+    if (!isChirp3HdVoice(voiceName)) {
+      audioConfig.pitch = 0.0;
+    }
+
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -284,13 +352,9 @@ export class GoogleTtsService {
           languageCode: 'ko-KR',
           name: voiceName,
         },
-        audioConfig: {
-          audioEncoding: 'MP3',
-          speakingRate: 1.08,
-          pitch: 0.0,
-        },
+        audioConfig,
       }),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!response.ok) {
