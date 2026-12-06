@@ -1,4 +1,5 @@
 import {
+  computeDefaultUploadTime,
   GenerateShortsJobHandler,
   PREMIUM_ALGORITHM_TYPES,
   pickRandomPremiumAlgorithm,
@@ -828,5 +829,44 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
         new GenerateShortsJobCommand(ShortsDayType.SAT_WEATHER, 1151, true),
       ),
     ).rejects.toThrow('episode_weather');
+  });
+
+  it('schedules morning 07:00 KST slots for tomorrow when generated at 14:00 KST, and evening slots for same-day 18:00 KST', () => {
+    const afternoonKst = new Date('2026-12-07T05:00:00.000Z');
+    const friMorning = computeDefaultUploadTime(
+      ShortsDayType.FRI_RECOMMEND,
+      afternoonKst,
+    );
+    expect(friMorning.toISOString()).toBe('2026-12-07T22:00:00.000Z');
+
+    const earlyMorningKst = new Date('2026-12-06T20:30:00.000Z');
+    const sameDayMorning = computeDefaultUploadTime(
+      ShortsDayType.MON_TRIVIA,
+      earlyMorningKst,
+    );
+    expect(sameDayMorning.toISOString()).toBe('2026-12-06T22:00:00.000Z');
+
+    const morning9Kst = new Date('2026-12-07T00:00:00.000Z');
+    const friEvening = computeDefaultUploadTime(
+      ShortsDayType.FRI_PREMIUM_ANALYSIS,
+      morning9Kst,
+    );
+    expect(friEvening.toISOString()).toBe('2026-12-07T09:00:00.000Z');
+  });
+
+  it('throws clear error when FRI_PREMIUM_ANALYSIS runs before FRI_RECOMMEND exists', async () => {
+    (prisma.youtubeShortsJob.findFirst as jest.Mock).mockResolvedValueOnce(
+      null,
+    );
+
+    await expect(
+      handler.execute(
+        new GenerateShortsJobCommand(
+          ShortsDayType.FRI_PREMIUM_ANALYSIS,
+          1151,
+          true,
+        ),
+      ),
+    ).rejects.toThrow('FRI_RECOMMEND');
   });
 });

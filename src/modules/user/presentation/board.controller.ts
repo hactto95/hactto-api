@@ -262,12 +262,12 @@ export class BoardController {
         const needsYoutubeEnrich = Boolean(ws && !ws.youtubeVideoId);
         const needsWeatherRepair = Boolean(
           ws &&
-            (!ws.todayWeather ||
-              ws.todayWeather === '[object Object]' ||
-              typeof ws.todayWeather !== 'string' ||
-              !ws.matchedWeather ||
-              ws.matchedWeather === '[object Object]' ||
-              typeof ws.matchedWeather !== 'string'),
+          (!ws.todayWeather ||
+            ws.todayWeather === '[object Object]' ||
+            typeof ws.todayWeather !== 'string' ||
+            !ws.matchedWeather ||
+            ws.matchedWeather === '[object Object]' ||
+            typeof ws.matchedWeather !== 'string'),
         );
         if (
           ws &&

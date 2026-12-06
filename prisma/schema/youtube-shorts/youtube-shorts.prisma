@@ -1,9 +1,14 @@
 enum ShortsDayType {
   MON_TRIVIA
+  MON_EVENING_TREND
   TUE_TRIVIA
+  TUE_EVENING_BACKTEST
   WED_TRIVIA
+  WED_EVENING_FACTCHECK
   THU_TRIVIA
+  THU_EVENING_SIGNAL
   FRI_RECOMMEND
+  FRI_PREMIUM_ANALYSIS
   SAT_WEATHER
   SUN_REVIEW
 }
@@ -17,11 +22,11 @@ enum ShortsJobStatus {
 }
 
 /**
- * 화/목/금/일 AI YouTube 숏츠 에피소드 및 렌더링/업로드 상태 관리
+ * 평일 2회(07:00/18:00) · 주말 1회(12:00) AI YouTube 숏츠 에피소드 및 렌더링/업로드 상태 관리
  */
 model YoutubeShortsJob {
   id                String          @id @default(uuid())
-  episode           Int             // 대상 로또 회차 (화/목/금: 다가올 추첨 회차, 일: 방금 추첨된 회차)
+  episode           Int             // 대상 로또 회차 (평일/토: 다가올 추첨 회차, 일: 방금 추첨된 회차)
   dayType           ShortsDayType   @map("day_type")
   status            ShortsJobStatus @default(READY_FOR_REVIEW)
 
@@ -29,9 +34,11 @@ model YoutubeShortsJob {
   description       String          @db.Text
   tags              String          @db.Text // JSON string array of hashtags
 
-  triviaId          String?         @map("trivia_id") @db.VarChar(50) // 화/목 상식 중복 방지용 ID (예: kr-001)
+  triviaId          String?         @map("trivia_id") @db.VarChar(50) // 월~목 07시 상식 중복 방지용 ID (예: kr-001)
   triviaCycle       Int             @default(1) @map("trivia_cycle") // 퀴즈 풀 순회 회차 (1 = 1번째 순회, 2 = 2번째 순회 ...)
-  recommendedGames  String?         @map("recommended_games") @db.LongText // 금요일 추천 5조합 JSON (일요일 복기 시 참조)
+  sourceJobId       String?         @map("source_job_id") @db.VarChar(100) // 금 18시 PREMIUM 분석 -> 금 07시 추천 잡 참조 ID
+  topicKey          String?         @map("topic_key") @db.VarChar(80) // 화/수 18시 백테스트·팩트체크 주제 중복 방지 키
+  recommendedGames  String?         @map("recommended_games") @db.LongText // 금요일 추천 5조합 JSON (일요일 복기 및 금 18시 분석 시 참조)
   reviewSummary     String?         @map("review_summary") @db.LongText // 일요일 당첨 대조 결과 및 통계 JSON
 
   manifestJson      String          @map("manifest_json") @db.LongText // Remotion 씬별 자막, durationInFrames, props 매니페스트
@@ -50,6 +57,8 @@ model YoutubeShortsJob {
 
   @@index([episode, dayType])
   @@index([dayType, triviaCycle])
+  @@index([dayType, topicKey])
+  @@index([sourceJobId])
   @@index([status])
   @@index([triviaId])
   @@map("youtube_shorts_job")

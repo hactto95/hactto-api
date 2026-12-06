@@ -43,6 +43,21 @@ describe('tts-voices.constants', () => {
     expect(getDefaultTtsVoiceForDayType('SUN_REVIEW')).toBe(
       'ko-KR-Chirp3-HD-Charon',
     );
+    expect(getDefaultTtsVoiceForDayType('MON_EVENING_TREND')).toBe(
+      'ko-KR-Chirp3-HD-Kore',
+    );
+    expect(getDefaultTtsVoiceForDayType('TUE_EVENING_BACKTEST')).toBe(
+      'ko-KR-Chirp3-HD-Charon',
+    );
+    expect(getDefaultTtsVoiceForDayType('WED_EVENING_FACTCHECK')).toBe(
+      'ko-KR-Chirp3-HD-Kore',
+    );
+    expect(getDefaultTtsVoiceForDayType('THU_EVENING_SIGNAL')).toBe(
+      'ko-KR-Chirp3-HD-Fenrir',
+    );
+    expect(getDefaultTtsVoiceForDayType('FRI_PREMIUM_ANALYSIS')).toBe(
+      'ko-KR-Chirp3-HD-Fenrir',
+    );
     expect(getDefaultTtsVoiceForDayType()).toBe('ko-KR-Neural2-C');
   });
 

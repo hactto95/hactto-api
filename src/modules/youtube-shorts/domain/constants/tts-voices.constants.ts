@@ -32,7 +32,11 @@ export const SHORTS_TTS_VOICE_PRESETS: readonly ShortsTtsVoicePreset[] = [
     gender: 'MALE',
     tone: '강렬하고 임팩트 있는 번호 추천 톤',
     engine: 'CHIRP3_HD',
-    recommendedDays: ['FRI_RECOMMEND'],
+    recommendedDays: [
+      'FRI_RECOMMEND',
+      'THU_EVENING_SIGNAL',
+      'FRI_PREMIUM_ANALYSIS',
+    ],
   },
   {
     id: 'ko-KR-Chirp3-HD-Aoede',
@@ -48,7 +52,7 @@ export const SHORTS_TTS_VOICE_PRESETS: readonly ShortsTtsVoicePreset[] = [
     gender: 'MALE',
     tone: '안정감 있는 주간 리포트/리뷰 톤',
     engine: 'CHIRP3_HD',
-    recommendedDays: ['SUN_REVIEW'],
+    recommendedDays: ['SUN_REVIEW', 'TUE_EVENING_BACKTEST'],
   },
   {
     id: 'ko-KR-Chirp3-HD-Kore',
@@ -56,7 +60,7 @@ export const SHORTS_TTS_VOICE_PRESETS: readonly ShortsTtsVoicePreset[] = [
     gender: 'FEMALE',
     tone: '명확한 전달력의 아나운서 톤',
     engine: 'CHIRP3_HD',
-    recommendedDays: [],
+    recommendedDays: ['MON_EVENING_TREND', 'WED_EVENING_FACTCHECK'],
   },
   {
     id: 'ko-KR-Neural2-C',
@@ -78,10 +82,15 @@ export const SHORTS_TTS_VOICE_PRESETS: readonly ShortsTtsVoicePreset[] = [
 
 const DAY_TYPE_DEFAULT_VOICE_MAP: Record<string, string> = {
   MON_TRIVIA: 'ko-KR-Chirp3-HD-Puck',
+  MON_EVENING_TREND: 'ko-KR-Chirp3-HD-Kore',
   TUE_TRIVIA: 'ko-KR-Chirp3-HD-Zephyr',
+  TUE_EVENING_BACKTEST: 'ko-KR-Chirp3-HD-Charon',
   WED_TRIVIA: 'ko-KR-Chirp3-HD-Puck',
+  WED_EVENING_FACTCHECK: 'ko-KR-Chirp3-HD-Kore',
   THU_TRIVIA: 'ko-KR-Chirp3-HD-Zephyr',
+  THU_EVENING_SIGNAL: 'ko-KR-Chirp3-HD-Fenrir',
   FRI_RECOMMEND: 'ko-KR-Chirp3-HD-Fenrir',
+  FRI_PREMIUM_ANALYSIS: 'ko-KR-Chirp3-HD-Fenrir',
   SAT_WEATHER: 'ko-KR-Chirp3-HD-Aoede',
   SUN_REVIEW: 'ko-KR-Chirp3-HD-Charon',
 };
