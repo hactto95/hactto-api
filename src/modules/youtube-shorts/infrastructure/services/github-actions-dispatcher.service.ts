@@ -1,6 +1,10 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { prisma } from '../../../../libs/prisma';
-import { ShortsJobStatus } from '../../../../generated/prisma/client';
+import {
+  ShortsDayType,
+  ShortsJobStatus,
+} from '../../../../generated/prisma/client';
+import { injectMorningShortsLink } from '../../domain/services/friday-premium-shorts.service';
 
 @Injectable()
 export class GithubActionsDispatcherService {
@@ -25,6 +29,26 @@ export class GithubActionsDispatcherService {
         jobId,
         message: `이미 YouTube에 업로드 완료된 영상입니다 (Video ID: ${job.youtubeVideoId}).`,
       };
+    }
+
+    // 2단계 보강: 금요일 18:00 PREMIUM 분석 잡 디스패치 시 07:00 추천번호 링크가 누락되어 있으면 최신 youtubeVideoId로 자동 삽입
+    if (job.dayType === ShortsDayType.FRI_PREMIUM_ANALYSIS && job.sourceJobId) {
+      const sourceJob = await prisma.youtubeShortsJob.findUnique({
+        where: { id: job.sourceJobId },
+        select: { youtubeVideoId: true },
+      });
+      if (sourceJob?.youtubeVideoId) {
+        const enrichedDescription = injectMorningShortsLink(
+          job.description,
+          sourceJob.youtubeVideoId,
+        );
+        if (enrichedDescription !== job.description) {
+          await prisma.youtubeShortsJob.update({
+            where: { id: job.id },
+            data: { description: enrichedDescription },
+          });
+        }
+      }
     }
 
     const pat = process.env.GITHUB_ACTIONS_PAT;

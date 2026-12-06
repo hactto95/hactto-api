@@ -25,18 +25,77 @@ export interface UserSignupNotification {
   totalMembers?: number;
 }
 
+export interface ShortsJobCreatedNotification {
+  jobId: string;
+  episode: number;
+  dayType: string;
+  title: string;
+  scheduledUploadAt?: Date | string | null;
+}
+
+export interface ShortsUploadResultNotification {
+  jobId: string;
+  episode: number;
+  dayType: string;
+  title: string;
+  success: boolean;
+  youtubeVideoId?: string | null;
+  scheduledUploadAt?: Date | string | null;
+  githubRunId?: string | null;
+  errorMessage?: string | null;
+  linkedMorningVideoId?: string | null;
+}
+
+export interface ShortsGenerationFailedNotification {
+  episode?: number;
+  dayType: string;
+  errorMessage: string;
+}
+
+const SHORTS_DAY_TYPE_LABELS: Record<string, string> = {
+  MON_TRIVIA: '월 07:00 K-로또 퀴즈',
+  MON_EVENING_TREND: '월 18:00 주간 번호 시그널',
+  TUE_TRIVIA: '화 07:00 숫자 비밀 퀴즈',
+  TUE_EVENING_BACKTEST: '화 18:00 극한 조합 백테스트',
+  WED_TRIVIA: '수 07:00 세계 복권 퀴즈',
+  WED_EVENING_FACTCHECK: '수 18:00 속설 O/X 팩트체크',
+  THU_TRIVIA: '목 07:00 과학·확률 퀴즈',
+  THU_EVENING_SIGNAL: '목 18:00 AI 알고리즘 예고',
+  FRI_RECOMMEND: '금 07:00 AI 5조합 추천',
+  FRI_PREMIUM_ANALYSIS: '금 18:00 게임 E PREMIUM 분석',
+  SAT_WEATHER: '토 12:00 날씨 유사 회차',
+  SUN_REVIEW: '일 12:00 당첨 복기',
+};
+
+export function formatShortsDayTypeLabel(dayType: string): string {
+  return SHORTS_DAY_TYPE_LABELS[dayType] || dayType;
+}
+
 @Injectable()
 export class SlackNotifierService {
   private readonly logger = new Logger(SlackNotifierService.name);
 
-  buildAdminUrl(tab?: string): string {
+  buildAdminUrl(
+    tab?: string,
+    extraParams?: Record<string, string | undefined>,
+  ): string {
     const appUrl = (process.env.APP_URL || 'https://hactto.com').replace(
       /\/+$/,
       '',
     );
-    return tab
-      ? `${appUrl}/system?tab=${encodeURIComponent(tab)}`
-      : `${appUrl}/system`;
+    const params = new URLSearchParams();
+    if (tab) {
+      params.set('tab', tab);
+    }
+    if (extraParams) {
+      for (const [key, value] of Object.entries(extraParams)) {
+        if (value) {
+          params.set(key, value);
+        }
+      }
+    }
+    const qs = params.toString();
+    return qs ? `${appUrl}/system?${qs}` : `${appUrl}/system`;
   }
 
   async notifyAiPostPublished(
@@ -309,6 +368,285 @@ export class SlackNotifierService {
       return res.ok;
     } catch (err) {
       this.logger.error('Failed to send user signup Slack notification:', err);
+      return false;
+    }
+  }
+
+  async notifyShortsJobCreated(
+    data: ShortsJobCreatedNotification,
+  ): Promise<boolean> {
+    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+    if (!webhookUrl) {
+      this.logger.debug(
+        'SLACK_WEBHOOK_URL is not set. Skipping shorts created Slack notification.',
+      );
+      return false;
+    }
+
+    const dayLabel = formatShortsDayTypeLabel(data.dayType);
+    const adminUrl = this.buildAdminUrl('YOUTUBE_SHORTS', {
+      jobId: data.jobId,
+    });
+    const scheduledText = data.scheduledUploadAt
+      ? new Date(data.scheduledUploadAt).toLocaleString('ko-KR', {
+          timeZone: 'Asia/Seoul',
+        })
+      : '미정';
+
+    const payload = {
+      text: `🎬 [핵또 숏츠 검수 대기] 제 ${data.episode}회 · ${dayLabel}`,
+      blocks: [
+        {
+          type: 'header',
+          text: {
+            type: 'plain_text',
+            text: `🎬 숏츠 생성 완료 (검수 대기)`,
+            emoji: true,
+          },
+        },
+        {
+          type: 'section',
+          text: {
+            type: 'mrkdwn',
+            text: `*회차/편성:* 제 ${data.episode}회 · ${dayLabel}\n*제목:* ${data.title}\n*예약 공개:* ${scheduledText}`,
+          },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '모바일 관리자에서 검수하기',
+                emoji: false,
+              },
+              url: adminUrl,
+              style: 'primary',
+            },
+          ],
+        },
+      ],
+    };
+
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch (err) {
+      this.logger.error(
+        'Failed to send shorts created Slack notification:',
+        err,
+      );
+      return false;
+    }
+  }
+
+  async notifyShortsUploadResult(
+    data: ShortsUploadResultNotification,
+  ): Promise<boolean> {
+    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+    if (!webhookUrl) {
+      this.logger.debug(
+        'SLACK_WEBHOOK_URL is not set. Skipping shorts upload Slack notification.',
+      );
+      return false;
+    }
+
+    const dayLabel = formatShortsDayTypeLabel(data.dayType);
+    const adminUrl = this.buildAdminUrl('YOUTUBE_SHORTS', {
+      jobId: data.jobId,
+    });
+    const scheduledText = data.scheduledUploadAt
+      ? new Date(data.scheduledUploadAt).toLocaleString('ko-KR', {
+          timeZone: 'Asia/Seoul',
+        })
+      : '즉시/미정';
+
+    if (data.success) {
+      const shortsUrl = data.youtubeVideoId
+        ? `https://youtube.com/shorts/${data.youtubeVideoId}`
+        : null;
+      const relatedVideoNote =
+        data.dayType === 'FRI_PREMIUM_ANALYSIS' && data.linkedMorningVideoId
+          ? `\n*🔗 YouTube Studio 관련 동영상(07시 영상):* https://youtube.com/shorts/${data.linkedMorningVideoId}`
+          : '';
+
+      const actionElements: Array<Record<string, unknown>> = [];
+      if (shortsUrl) {
+        actionElements.push({
+          type: 'button',
+          text: {
+            type: 'plain_text',
+            text: 'YouTube Shorts 보기',
+            emoji: false,
+          },
+          url: shortsUrl,
+          style: 'primary',
+        });
+      }
+      actionElements.push({
+        type: 'button',
+        text: {
+          type: 'plain_text',
+          text: '관리자 숏츠 탭 열기',
+          emoji: false,
+        },
+        url: adminUrl,
+      });
+
+      const payload = {
+        text: `✅ [핵또 숏츠 업로드 완료] 제 ${data.episode}회 · ${dayLabel}`,
+        blocks: [
+          {
+            type: 'section',
+            text: {
+              type: 'mrkdwn',
+              text: `✅ *숏츠 업로드 완료* · 제 ${data.episode}회 (${dayLabel})\n*제목:* ${data.title}\n*예약 공개:* ${scheduledText}${relatedVideoNote}`,
+            },
+          },
+          {
+            type: 'actions',
+            elements: actionElements,
+          },
+        ],
+      };
+
+      try {
+        const res = await fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(5000),
+        });
+        return res.ok;
+      } catch (err) {
+        this.logger.error(
+          'Failed to send shorts upload success Slack notification:',
+          err,
+        );
+        return false;
+      }
+    }
+
+    const payload = {
+      text: `🚨 [핵또 숏츠 업로드 실패] 제 ${data.episode}회 · ${dayLabel}`,
+      blocks: [
+        {
+          type: 'header',
+          text: {
+            type: 'plain_text',
+            text: '🚨 YouTube 숏츠 업로드 실패',
+            emoji: true,
+          },
+        },
+        {
+          type: 'section',
+          text: {
+            type: 'mrkdwn',
+            text: `*회차/편성:* 제 ${data.episode}회 · ${dayLabel}\n*제목:* ${data.title}\n*Run ID:* \`${data.githubRunId || 'N/A'}\`\n*오류:* \`\`\`${(data.errorMessage || '알 수 없는 오류').slice(0, 500)}\`\`\``,
+          },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '관리자 숏츠 탭에서 확인',
+                emoji: false,
+              },
+              url: adminUrl,
+              style: 'danger',
+            },
+          ],
+        },
+      ],
+    };
+
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch (err) {
+      this.logger.error(
+        'Failed to send shorts upload failure Slack notification:',
+        err,
+      );
+      return false;
+    }
+  }
+
+  async notifyShortsGenerationFailed(
+    data: ShortsGenerationFailedNotification,
+  ): Promise<boolean> {
+    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+    if (!webhookUrl) {
+      return false;
+    }
+
+    const dayLabel = formatShortsDayTypeLabel(data.dayType);
+    const adminUrl = this.buildAdminUrl('YOUTUBE_SHORTS');
+    const episodeText = data.episode ? `제 ${data.episode}회 · ` : '';
+
+    const payload = {
+      text: `⚠️ [핵또 숏츠 생성 실패] ${episodeText}${dayLabel}`,
+      blocks: [
+        {
+          type: 'header',
+          text: {
+            type: 'plain_text',
+            text: '⚠️ YouTube 숏츠 자동 생성 실패',
+            emoji: true,
+          },
+        },
+        {
+          type: 'section',
+          text: {
+            type: 'mrkdwn',
+            text: `*대상:* ${episodeText}${dayLabel}\n*오류:* \`\`\`${(data.errorMessage || '알 수 없는 오류').slice(0, 500)}\`\`\``,
+          },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '관리자 숏츠 탭 열기',
+                emoji: false,
+              },
+              url: adminUrl,
+              style: 'danger',
+            },
+          ],
+        },
+      ],
+    };
+
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch (err) {
+      this.logger.error(
+        'Failed to send shorts generation failure Slack notification:',
+        err,
+      );
       return false;
     }
   }

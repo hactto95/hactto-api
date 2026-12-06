@@ -11,6 +11,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { CommandBus } from '@nestjs/cqrs';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -32,6 +33,11 @@ import {
   SHORTS_TTS_VOICE_PRESETS,
   isValidShortsTtsVoice,
 } from '../domain/constants/tts-voices.constants';
+import { SlackNotifierService } from '../../../common/services/slack-notifier.service';
+import {
+  buildMorningShortsUrl,
+  injectMorningShortsLink,
+} from '../domain/services/friday-premium-shorts.service';
 
 @ApiTags('- YouTube Shorts Automation')
 @Controller()
@@ -40,6 +46,7 @@ export class YoutubeShortsController {
     private readonly commandBus: CommandBus,
     private readonly dispatcherService: GithubActionsDispatcherService,
     private readonly googleTtsService: GoogleTtsService,
+    @Optional() private readonly slackNotifierService?: SlackNotifierService,
   ) {}
 
   @ApiOperation({ summary: '[Admin] 화/금/일 YouTube 숏츠 에피소드 목록 조회' })
@@ -64,6 +71,8 @@ export class YoutubeShortsController {
           tags: true,
           triviaId: true,
           triviaCycle: true,
+          sourceJobId: true,
+          topicKey: true,
           totalFrames: true,
           githubRunId: true,
           youtubeVideoId: true,
@@ -143,18 +152,10 @@ export class YoutubeShortsController {
       force?: boolean;
     },
   ) {
-    const validTypes: ShortsDayType[] = [
-      ShortsDayType.MON_TRIVIA,
-      ShortsDayType.TUE_TRIVIA,
-      ShortsDayType.WED_TRIVIA,
-      ShortsDayType.THU_TRIVIA,
-      ShortsDayType.FRI_RECOMMEND,
-      ShortsDayType.SAT_WEATHER,
-      ShortsDayType.SUN_REVIEW,
-    ];
+    const validTypes = Object.values(ShortsDayType);
     if (!body.dayType || !validTypes.includes(body.dayType)) {
       throw new BadRequestException(
-        '유효한 요일 타입(MON_TRIVIA, TUE_TRIVIA, WED_TRIVIA, THU_TRIVIA, FRI_RECOMMEND, SAT_WEATHER, SUN_REVIEW)을 선택해 주세요.',
+        `유효한 요일 타입(${validTypes.join(', ')})을 선택해 주세요.`,
       );
     }
 
@@ -509,6 +510,31 @@ export class YoutubeShortsController {
     }
 
     const manifest = JSON.parse(job.manifestJson);
+    let description = job.description;
+
+    // 2단계 보강(워커 페이로드 시점): 금요일 07시 영상이 뒤늦게 업로드된 경우에도 최신 링크 자동 반영
+    if (job.dayType === ShortsDayType.FRI_PREMIUM_ANALYSIS && job.sourceJobId) {
+      const sourceJob = await prisma.youtubeShortsJob.findUnique({
+        where: { id: job.sourceJobId },
+        select: { youtubeVideoId: true },
+      });
+      if (sourceJob?.youtubeVideoId) {
+        description = injectMorningShortsLink(
+          description,
+          sourceJob.youtubeVideoId,
+        );
+        if (
+          manifest?.premiumAnalysis &&
+          !manifest.premiumAnalysis.morningVideoId
+        ) {
+          manifest.premiumAnalysis.morningVideoId = sourceJob.youtubeVideoId;
+          manifest.premiumAnalysis.morningShortsUrl = buildMorningShortsUrl(
+            sourceJob.youtubeVideoId,
+          );
+        }
+      }
+    }
+
     let tags: string[] = [];
     try {
       tags = JSON.parse(job.tags);
@@ -523,7 +549,7 @@ export class YoutubeShortsController {
         episode: job.episode,
         dayType: job.dayType,
         title: job.title,
-        description: job.description,
+        description,
         tags,
         fps: SHORTS_FPS,
         totalFrames: job.totalFrames,
@@ -575,6 +601,31 @@ export class YoutubeShortsController {
             errorMessage:
               body.errorMessage || '렌더링 또는 업로드 중 알 수 없는 오류 발생',
           },
+    });
+
+    let linkedMorningVideoId: string | null = null;
+    if (
+      updated.dayType === ShortsDayType.FRI_PREMIUM_ANALYSIS &&
+      updated.sourceJobId
+    ) {
+      const sourceJob = await prisma.youtubeShortsJob.findUnique({
+        where: { id: updated.sourceJobId },
+        select: { youtubeVideoId: true },
+      });
+      linkedMorningVideoId = sourceJob?.youtubeVideoId || null;
+    }
+
+    void this.slackNotifierService?.notifyShortsUploadResult({
+      jobId: updated.id,
+      episode: updated.episode,
+      dayType: updated.dayType,
+      title: updated.title,
+      success: Boolean(body.success),
+      youtubeVideoId: updated.youtubeVideoId,
+      scheduledUploadAt: updated.scheduledUploadAt,
+      githubRunId: updated.githubRunId,
+      errorMessage: updated.errorMessage,
+      linkedMorningVideoId,
     });
 
     return {

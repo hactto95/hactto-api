@@ -114,8 +114,10 @@ export function formatWeatherSummary(raw: unknown): string {
   if (typeof obj.conditionLabel === 'string' && obj.conditionLabel.trim()) {
     parts.push(obj.conditionLabel.trim());
   }
-  const hasMin = typeof obj.minTemp === 'number' && Number.isFinite(obj.minTemp);
-  const hasMax = typeof obj.maxTemp === 'number' && Number.isFinite(obj.maxTemp);
+  const hasMin =
+    typeof obj.minTemp === 'number' && Number.isFinite(obj.minTemp);
+  const hasMax =
+    typeof obj.maxTemp === 'number' && Number.isFinite(obj.maxTemp);
   if (hasMin && hasMax) {
     parts.push(
       `최저 ${(obj.minTemp as number).toFixed(1)}°C / 최고 ${(obj.maxTemp as number).toFixed(1)}°C`,
@@ -125,10 +127,7 @@ export function formatWeatherSummary(raw: unknown): string {
   } else if (hasMax) {
     parts.push(`최고 ${(obj.maxTemp as number).toFixed(1)}°C`);
   }
-  if (
-    typeof obj.avgHumidity === 'number' &&
-    Number.isFinite(obj.avgHumidity)
-  ) {
+  if (typeof obj.avgHumidity === 'number' && Number.isFinite(obj.avgHumidity)) {
     parts.push(`습도 ${Math.round(obj.avgHumidity)}%`);
   }
   return parts.join(' · ');

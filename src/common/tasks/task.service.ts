@@ -9,6 +9,7 @@ import { PublishAiWeeklyBriefingCommand } from '../../modules/lottery-analysis/a
 import { PublishAiQuantAnalysisCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-quant-analysis.command';
 import { GenerateShortsJobCommand } from '../../modules/youtube-shorts/application/commands/generate-shorts-job.command';
 import { KmaWeatherService } from '../../modules/youtube-shorts/infrastructure/services/kma-weather.service';
+import { SlackNotifierService } from '../services/slack-notifier.service';
 import { ShortsDayType, ShortsJobStatus } from '../../generated/prisma/client';
 import { SystemStatusService } from '../utils/system-status/system-status.service';
 import {
@@ -41,6 +42,7 @@ export class TaskService {
     private readonly paymentRepository: IPaymentRepository,
     private readonly portoneClient: PortoneClient,
     @Optional() private readonly kmaWeatherService?: KmaWeatherService,
+    @Optional() private readonly slackNotifierService?: SlackNotifierService,
   ) {}
 
   @Cron(HacttoCronExpression.SATURDAY_AT_9PM, {
@@ -533,91 +535,260 @@ export class TaskService {
     }
   }
 
-  @Cron(HacttoCronExpression.MONDAY_AT_9AM, {
+  // ── 07:00 출근길 슬롯 (전날 14:00 KST 사전 생성 → 검수 후 다음 날 07:00 예약 업로드) ──
+
+  @Cron(HacttoCronExpression.SUNDAY_AT_2PM, {
     timeZone: 'Asia/Seoul',
   })
   async generateMondayTriviaShorts() {
     if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
     this.logger.debug(
-      '🎬 Triggering Monday 09:00 AM Lotto Trivia Shorts (국내 로또 퀴즈) generation...',
+      '🎬 Triggering Sunday 14:00 KST -> Monday 07:00 Lotto Trivia Shorts (국내 로또 퀴즈) generation...',
     );
     try {
       await this.commandBus.execute(
         new GenerateShortsJobCommand(ShortsDayType.MON_TRIVIA),
       );
-    } catch (error) {
+    } catch (error: any) {
       this.logger.error('Failed to generate Monday Trivia Shorts:', error);
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.MON_TRIVIA,
+        errorMessage: error?.message || String(error),
+      });
+    }
+  }
+
+  @Cron(HacttoCronExpression.MONDAY_AT_2PM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateTuesdayTriviaShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Monday 14:00 KST -> Tuesday 07:00 Lotto Trivia Shorts (수학·숫자 퀴즈) generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.TUE_TRIVIA),
+      );
+    } catch (error: any) {
+      this.logger.error('Failed to generate Tuesday Trivia Shorts:', error);
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.TUE_TRIVIA,
+        errorMessage: error?.message || String(error),
+      });
+    }
+  }
+
+  @Cron(HacttoCronExpression.TUESDAY_AT_2PM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateWednesdayTriviaShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Tuesday 14:00 KST -> Wednesday 07:00 Lotto Trivia Shorts (해외·세계 로또 퀴즈) generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.WED_TRIVIA),
+      );
+    } catch (error: any) {
+      this.logger.error('Failed to generate Wednesday Trivia Shorts:', error);
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.WED_TRIVIA,
+        errorMessage: error?.message || String(error),
+      });
+    }
+  }
+
+  @Cron(HacttoCronExpression.WEDNESDAY_AT_2PM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateThursdayTriviaShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Wednesday 14:00 KST -> Thursday 07:00 Lotto Trivia Shorts (과학·확률 퀴즈) generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.THU_TRIVIA),
+      );
+    } catch (error: any) {
+      this.logger.error('Failed to generate Thursday Trivia Shorts:', error);
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.THU_TRIVIA,
+        errorMessage: error?.message || String(error),
+      });
+    }
+  }
+
+  @Cron(HacttoCronExpression.THURSDAY_AT_2PM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateFridayRecommendShorts() {
+    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+    this.logger.debug(
+      '🎬 Triggering Thursday 14:00 KST -> Friday 07:00 Lotto Recommendation Shorts generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.FRI_RECOMMEND),
+      );
+    } catch (error: any) {
+      this.logger.error(
+        'Failed to generate Friday Recommendation Shorts:',
+        error,
+      );
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.FRI_RECOMMEND,
+        errorMessage: error?.message || String(error),
+      });
+    }
+  }
+
+  // ── 18:00 퇴근길 슬롯 (당일 09:00 KST 생성 → 검수 후 당일 18:00 예약 업로드) ──
+
+  @Cron(HacttoCronExpression.MONDAY_AT_9AM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateMondayEveningTrendShorts() {
+    if (
+      process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false' ||
+      process.env.SHORTS_EVENING_WEEKDAY_ENABLED === 'false'
+    ) {
+      return;
+    }
+    this.logger.debug(
+      '🎬 Triggering Monday 09:00 KST -> 18:00 Weekly Trend Shorts generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.MON_EVENING_TREND),
+      );
+    } catch (error: any) {
+      this.logger.error(
+        'Failed to generate Monday Evening Trend Shorts:',
+        error,
+      );
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.MON_EVENING_TREND,
+        errorMessage: error?.message || String(error),
+      });
     }
   }
 
   @Cron(HacttoCronExpression.TUESDAY_AT_9AM, {
     timeZone: 'Asia/Seoul',
   })
-  async generateTuesdayTriviaShorts() {
-    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+  async generateTuesdayEveningBacktestShorts() {
+    if (
+      process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false' ||
+      process.env.SHORTS_EVENING_WEEKDAY_ENABLED === 'false'
+    ) {
+      return;
+    }
     this.logger.debug(
-      '🎬 Triggering Tuesday 09:00 AM Lotto Trivia Shorts (수학·숫자 퀴즈) generation...',
+      '🎬 Triggering Tuesday 09:00 KST -> 18:00 Extreme Backtest Shorts generation...',
     );
     try {
       await this.commandBus.execute(
-        new GenerateShortsJobCommand(ShortsDayType.TUE_TRIVIA),
+        new GenerateShortsJobCommand(ShortsDayType.TUE_EVENING_BACKTEST),
       );
-    } catch (error) {
-      this.logger.error('Failed to generate Tuesday Trivia Shorts:', error);
+    } catch (error: any) {
+      this.logger.error(
+        'Failed to generate Tuesday Evening Backtest Shorts:',
+        error,
+      );
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.TUE_EVENING_BACKTEST,
+        errorMessage: error?.message || String(error),
+      });
     }
   }
 
   @Cron(HacttoCronExpression.WEDNESDAY_AT_9AM, {
     timeZone: 'Asia/Seoul',
   })
-  async generateWednesdayTriviaShorts() {
-    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+  async generateWednesdayEveningFactcheckShorts() {
+    if (
+      process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false' ||
+      process.env.SHORTS_EVENING_WEEKDAY_ENABLED === 'false'
+    ) {
+      return;
+    }
     this.logger.debug(
-      '🎬 Triggering Wednesday 09:00 AM Lotto Trivia Shorts (해외·세계 로또 퀴즈) generation...',
+      '🎬 Triggering Wednesday 09:00 KST -> 18:00 Myth Factcheck Shorts generation...',
     );
     try {
       await this.commandBus.execute(
-        new GenerateShortsJobCommand(ShortsDayType.WED_TRIVIA),
+        new GenerateShortsJobCommand(ShortsDayType.WED_EVENING_FACTCHECK),
       );
-    } catch (error) {
-      this.logger.error('Failed to generate Wednesday Trivia Shorts:', error);
+    } catch (error: any) {
+      this.logger.error(
+        'Failed to generate Wednesday Evening Factcheck Shorts:',
+        error,
+      );
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.WED_EVENING_FACTCHECK,
+        errorMessage: error?.message || String(error),
+      });
     }
   }
 
   @Cron(HacttoCronExpression.THURSDAY_AT_9AM, {
     timeZone: 'Asia/Seoul',
   })
-  async generateThursdayTriviaShorts() {
-    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+  async generateThursdayEveningSignalShorts() {
+    if (
+      process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false' ||
+      process.env.SHORTS_EVENING_WEEKDAY_ENABLED === 'false'
+    ) {
+      return;
+    }
     this.logger.debug(
-      '🎬 Triggering Thursday 09:00 AM Lotto Trivia Shorts (과학·확률 퀴즈) generation...',
+      '🎬 Triggering Thursday 09:00 KST -> 18:00 AI Signal Shorts generation...',
     );
     try {
       await this.commandBus.execute(
-        new GenerateShortsJobCommand(ShortsDayType.THU_TRIVIA),
+        new GenerateShortsJobCommand(ShortsDayType.THU_EVENING_SIGNAL),
       );
-    } catch (error) {
-      this.logger.error('Failed to generate Thursday Trivia Shorts:', error);
+    } catch (error: any) {
+      this.logger.error(
+        'Failed to generate Thursday Evening Signal Shorts:',
+        error,
+      );
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.THU_EVENING_SIGNAL,
+        errorMessage: error?.message || String(error),
+      });
     }
   }
 
   @Cron(HacttoCronExpression.FRIDAY_AT_9AM, {
     timeZone: 'Asia/Seoul',
   })
-  async generateFridayRecommendShorts() {
-    if (process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false') return;
+  async generateFridayPremiumAnalysisShorts() {
+    if (
+      process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false' ||
+      process.env.SHORTS_EVENING_FRIDAY_ENABLED === 'false'
+    ) {
+      return;
+    }
     this.logger.debug(
-      '🎬 Triggering Friday 09:00 AM Lotto Recommendation Shorts generation...',
+      '🎬 Triggering Friday 09:00 KST -> 18:00 Game E PREMIUM Analysis Shorts generation...',
     );
     try {
       await this.commandBus.execute(
-        new GenerateShortsJobCommand(ShortsDayType.FRI_RECOMMEND),
+        new GenerateShortsJobCommand(ShortsDayType.FRI_PREMIUM_ANALYSIS),
       );
-    } catch (error) {
+    } catch (error: any) {
       this.logger.error(
-        'Failed to generate Friday Recommendation Shorts:',
+        'Failed to generate Friday PREMIUM Analysis Shorts:',
         error,
       );
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.FRI_PREMIUM_ANALYSIS,
+        errorMessage: error?.message || String(error),
+      });
     }
   }
 
