@@ -14,7 +14,8 @@ model Post {
   userId           String        @map("user_id")
   category         BoardCategory
   title            String        @db.VarChar(100)
-  content          String        @db.Text
+  content          String        @db.MediumText
+  contentFormat    String        @default("PLAIN") @map("content_format") @db.VarChar(10)
   imageUrl         String?       @map("image_url") @db.VarChar(500)
   originalFileName String?       @map("original_file_name") @db.VarChar(500)
   lottoRank        Int?          @map("lotto_rank")
@@ -32,9 +33,10 @@ model Post {
 
   user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   reports     PostReport[]
-  comments    PostComment[]
-  likes       PostLike[]
-  attachments PostAttachment[]
+  comments     PostComment[]
+  likes        PostLike[]
+  attachments  PostAttachment[]
+  archiveLinks PostArchiveLink[]
 
   @@index([userId])
   @@index([lottoRound, category, isAi])
@@ -137,4 +139,24 @@ model PostAttachment {
 
   @@index([postId])
   @@map("post_attachment")
+}
+
+model PostArchiveLink {
+  id            Int      @id @default(autoincrement())
+  postId        Int      @map("post_id")
+  itemType      String   @map("item_type") @db.VarChar(20)
+  itemId        Int?     @map("item_id")
+  episode       Int
+  numbers       String   @db.VarChar(60)
+  alias         String?  @db.VarChar(100)
+  algorithmName String?  @map("algorithm_name") @db.VarChar(100)
+  algorithmTier String?  @map("algorithm_tier") @db.VarChar(30)
+  isPremium     Boolean  @default(false) @map("is_premium")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+  @@index([episode])
+  @@map("post_archive_link")
 }

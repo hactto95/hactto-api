@@ -20,6 +20,7 @@ import { RequestParser } from '../../../common/utils/request-parser';
 import {
   CreatePostDto,
   ReportPostDto,
+  UpdatePostDto,
 } from './dtos/requests/board-requests.dto';
 import { BoardCategory } from '../../../generated/prisma/client';
 import { UseInterceptors, UploadedFile } from '@nestjs/common';
@@ -28,6 +29,11 @@ import { diskStorage } from 'multer';
 import * as fs from 'fs';
 import * as path from 'path';
 import { LottoOcrService } from '../application/lotto-ocr.service';
+import { PostArchiveLinkService } from '../application/post-archive-link.service';
+import {
+  extractPlainTextFromHtml,
+  sanitizeBoardHtml,
+} from '../application/board-html-sanitizer';
 import { RedisService } from '../../../helpers/redis/application/redis.service';
 import {
   AI_POST_TYPES,
@@ -44,6 +50,7 @@ export class BoardController {
     private readonly requestParser: RequestParser,
     private readonly lottoOcrService: LottoOcrService,
     private readonly redisService: RedisService,
+    private readonly postArchiveLinkService: PostArchiveLinkService,
   ) {}
 
   @ApiOperation({ summary: 'Get posts with pagination and category filter' })
@@ -110,7 +117,9 @@ export class BoardController {
           take: limit,
           include: {
             user: { select: { id: true, nickname: true, avatarUrl: true } },
-            _count: { select: { likes: true, comments: true } },
+            _count: {
+              select: { likes: true, comments: true, archiveLinks: true },
+            },
             attachments: true,
           },
         }),
@@ -182,8 +191,9 @@ export class BoardController {
       where: { id: numId },
       include: {
         user: { select: { id: true, nickname: true, avatarUrl: true } },
-        _count: { select: { likes: true, comments: true } },
+        _count: { select: { likes: true, comments: true, archiveLinks: true } },
         attachments: true,
+        archiveLinks: { orderBy: { id: 'asc' } },
         comments: {
           orderBy: { createdAt: 'desc' },
           include: {
@@ -264,10 +274,17 @@ export class BoardController {
       }
     }
 
+    const enrichedArchiveLinks =
+      await this.postArchiveLinkService.enrichWithMatchResults(
+        post.archiveLinks ?? [],
+      );
+
     return {
       success: true,
       data: {
         ...post,
+        contentFormat: post.contentFormat ?? 'PLAIN',
+        archiveLinks: enrichedArchiveLinks,
         aiMetadata: resolvedAiMetadata,
         viewCount: currentViewCount,
         isLiked,
@@ -472,12 +489,30 @@ export class BoardController {
       });
     }
 
+    const contentFormat = body.contentFormat === 'HTML' ? 'HTML' : 'PLAIN';
+    let finalContent = body.content;
+    if (contentFormat === 'HTML') {
+      finalContent = sanitizeBoardHtml(body.content);
+      const plainText = extractPlainTextFromHtml(finalContent);
+      if (!plainText && !/<img\b/i.test(finalContent)) {
+        throw new BadRequestException('내용을 입력해주세요.');
+      }
+    }
+
+    const archiveSnapshots = body.archiveLinks?.length
+      ? await this.postArchiveLinkService.resolveNewArchiveSnapshots(
+          userId,
+          body.archiveLinks,
+        )
+      : [];
+
     const post = await prisma.post.create({
       data: {
         userId,
         category: body.category,
         title: body.title,
-        content: body.content,
+        content: finalContent,
+        contentFormat,
         imageUrl: body.imageUrl,
         originalFileName: body.originalFileName ?? null,
         isAdmin,
@@ -495,19 +530,36 @@ export class BoardController {
               })),
             }
           : undefined,
+        archiveLinks: archiveSnapshots.length
+          ? {
+              create: archiveSnapshots,
+            }
+          : undefined,
       },
       include: {
         attachments: true,
+        archiveLinks: { orderBy: { id: 'asc' } },
       },
     });
 
-    return { success: true, data: post };
+    const enrichedArchiveLinks =
+      await this.postArchiveLinkService.enrichWithMatchResults(
+        post.archiveLinks ?? [],
+      );
+
+    return {
+      success: true,
+      data: {
+        ...post,
+        archiveLinks: enrichedArchiveLinks,
+      },
+    };
   }
 
   @ApiOperation({ summary: 'Update a post' })
   @UseGuards(JwtAuthGuard)
   @Patch(':id')
-  async updatePost(@Param('id') id: string, @Body() body: any) {
+  async updatePost(@Param('id') id: string, @Body() body: UpdatePostDto) {
     const numId = parseInt(id, 10);
     if (isNaN(numId)) {
       throw new BadRequestException('올바르지 않은 ID 형식입니다.');
@@ -516,7 +568,10 @@ export class BoardController {
     const userId = this.requestParser.getUserId();
     const masterKey = this.requestParser.getMasterKey();
 
-    const post = await prisma.post.findUnique({ where: { id: numId } });
+    const post = await prisma.post.findUnique({
+      where: { id: numId },
+      include: { archiveLinks: { orderBy: { id: 'asc' } } },
+    });
     if (!post) {
       throw new NotFoundException('게시글을 찾을 수 없습니다.');
     }
@@ -548,11 +603,56 @@ export class BoardController {
       );
     }
 
+    const nextContentFormat =
+      body.contentFormat ?? (post.contentFormat === 'HTML' ? 'HTML' : 'PLAIN');
+    let nextContent = post.content;
+    if (body.content !== undefined) {
+      if (nextContentFormat === 'HTML') {
+        nextContent = sanitizeBoardHtml(body.content);
+        const plainText = extractPlainTextFromHtml(nextContent);
+        if (!plainText && !/<img\b/i.test(nextContent)) {
+          throw new BadRequestException('내용을 입력해주세요.');
+        }
+      } else {
+        nextContent = body.content;
+      }
+    }
+
+    let archiveLinksUpdate:
+      | {
+          deleteMany?: { id: { in: number[] } };
+          create?: any[];
+        }
+      | undefined;
+
+    if (
+      body.keepArchiveLinkIds !== undefined ||
+      body.addArchiveLinks !== undefined
+    ) {
+      const diff = await this.postArchiveLinkService.buildUpdateDiff(
+        userId ?? post.userId,
+        post.archiveLinks ?? [],
+        body.keepArchiveLinkIds,
+        body.addArchiveLinks,
+      );
+      if (diff.deleteIds.length > 0 || diff.createSnapshots.length > 0) {
+        archiveLinksUpdate = {
+          ...(diff.deleteIds.length > 0
+            ? { deleteMany: { id: { in: diff.deleteIds } } }
+            : {}),
+          ...(diff.createSnapshots.length > 0
+            ? { create: diff.createSnapshots }
+            : {}),
+        };
+      }
+    }
+
     const updatedPost = await prisma.post.update({
       where: { id: numId },
       data: {
         title: body.title !== undefined ? body.title : post.title,
-        content: body.content !== undefined ? body.content : post.content,
+        content: nextContent,
+        contentFormat: nextContentFormat,
         imageUrl: body.imageUrl !== undefined ? body.imageUrl : post.imageUrl,
         originalFileName:
           body.imageUrl === null
@@ -569,13 +669,28 @@ export class BoardController {
             })),
           },
         }),
+        ...(archiveLinksUpdate && {
+          archiveLinks: archiveLinksUpdate,
+        }),
       },
       include: {
         attachments: true,
+        archiveLinks: { orderBy: { id: 'asc' } },
       },
     });
 
-    return { success: true, data: updatedPost };
+    const enrichedArchiveLinks =
+      await this.postArchiveLinkService.enrichWithMatchResults(
+        updatedPost.archiveLinks ?? [],
+      );
+
+    return {
+      success: true,
+      data: {
+        ...updatedPost,
+        archiveLinks: enrichedArchiveLinks,
+      },
+    };
   }
 
   @ApiOperation({ summary: 'Delete a post' })
