@@ -17,6 +17,7 @@ import { Admin } from '../../../common/decorators/admin.decorator';
 import { ResponseMessage } from '../../../common/decorators/response-message.decorator';
 import { ReliabilityAverageResponseDto } from './dtos/responses/reliability-average-response.dto';
 import { ReliabilityLeaderboardResponseDto } from './dtos/responses/reliability-leaderboard-response.dto';
+import { AlgorithmOverviewResponseDto } from './dtos/responses/algorithm-overview-response.dto';
 import { LatestBestPredictionResponseDto } from './dtos/responses/latest-best-prediction-response.dto';
 import { UpcomingPredictionCountsResponseDto } from './dtos/responses/upcoming-prediction-counts-response.dto';
 import { AlgorithmReliabilityHistoryResponseDto } from './dtos/responses/algorithm-reliability-history-response.dto';
@@ -24,6 +25,7 @@ import { plainToInstance } from 'class-transformer';
 import { AnalyzeCommand } from '../application/commands/analyze.command';
 import { GetAverageReliabilityQuery } from '../application/queries/get-average-reliability.query';
 import { GetAverageReliabilitiesQuery } from '../application/queries/get-average-reliabilities.query';
+import { GetAnalysisOverviewQuery } from '../application/queries/get-analysis-overview.query';
 import { GetLatestBestPredictionQuery } from '../application/queries/get-latest-best-prediction.query';
 import { GetUpcomingPredictionCountsQuery } from '../application/queries/get-upcoming-prediction-counts.query';
 import { GetAlgorithmReliabilityHistoryQuery } from '../application/queries/get-algorithm-reliability-history.query';
@@ -85,6 +87,19 @@ export class AnalysisController {
 
   @ApiOperation({
     summary:
+      'Get comprehensive quant overview metrics for all algorithms (avg, recent avg, momentum, stdDev, highScoreRate, sparkline)',
+  })
+  @ApiOkResponse({ type: [AlgorithmOverviewResponseDto] })
+  @ResponseMessage('success.read')
+  @Get('overview')
+  async getOverview(): Promise<AlgorithmOverviewResponseDto[]> {
+    const query = new GetAnalysisOverviewQuery();
+    const results: any[] = await this.queryBus.execute(query);
+    return plainToInstance(AlgorithmOverviewResponseDto, results);
+  }
+
+  @ApiOperation({
+    summary:
       'Get the highest reliability prediction from the latest drawn round',
   })
   @ApiOkResponse({ type: LatestBestPredictionResponseDto })
@@ -118,13 +133,24 @@ export class AnalysisController {
     required: true,
     description: '알고리즘 타입',
   })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: '조회할 최근 회차 수 (기본값 20, 범위 5~100)',
+  })
   @ResponseMessage('success.read')
   @Get('history')
   async getHistory(
     @Query('algorithm')
     algorithm: string,
+    @Query('limit')
+    limit?: string,
   ): Promise<AlgorithmReliabilityHistoryResponseDto[]> {
-    const query = new GetAlgorithmReliabilityHistoryQuery(algorithm);
+    const parsedLimit = limit ? parseInt(limit, 10) : 20;
+    const query = new GetAlgorithmReliabilityHistoryQuery(
+      algorithm,
+      Number.isNaN(parsedLimit) ? 20 : parsedLimit,
+    );
     const results: any[] = await this.queryBus.execute(query);
     return plainToInstance(AlgorithmReliabilityHistoryResponseDto, results);
   }
