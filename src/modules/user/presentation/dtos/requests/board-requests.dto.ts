@@ -1,16 +1,36 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsEnum,
+  IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
   MaxLength,
-  IsArray,
+  Min,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { BoardCategory } from '../../../../../generated/prisma/client';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+
+export const POST_CONTENT_FORMATS = ['PLAIN', 'HTML'] as const;
+export type PostContentFormat = (typeof POST_CONTENT_FORMATS)[number];
+
+export const ARCHIVE_LINK_ITEM_TYPES = ['ALGORITHM', 'PERSONAL'] as const;
+export type ArchiveLinkItemType = (typeof ARCHIVE_LINK_ITEM_TYPES)[number];
+
+export class ArchiveLinkInputDto {
+  @IsIn(ARCHIVE_LINK_ITEM_TYPES)
+  itemType: ArchiveLinkItemType;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  itemId: number;
+}
 
 export class PostAttachmentDto {
   @IsString()
@@ -36,6 +56,11 @@ export class CreatePostDto {
   @IsNotEmpty()
   content: string;
 
+  @ApiPropertyOptional({ enum: POST_CONTENT_FORMATS, default: 'PLAIN' })
+  @IsOptional()
+  @IsIn(POST_CONTENT_FORMATS)
+  contentFormat?: PostContentFormat;
+
   @IsString()
   @IsOptional()
   imageUrl?: string;
@@ -49,6 +74,17 @@ export class CreatePostDto {
   @ValidateNested({ each: true })
   @Type(() => PostAttachmentDto)
   attachments?: PostAttachmentDto[];
+
+  @ApiPropertyOptional({
+    description: 'Archive items to embed in post (max 5)',
+    type: [ArchiveLinkInputDto],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => ArchiveLinkInputDto)
+  archiveLinks?: ArchiveLinkInputDto[];
 
   @ApiPropertyOptional({ description: 'Lotto rank (only for WINNING)' })
   @IsOptional()
@@ -66,6 +102,58 @@ export class CreatePostDto {
   @IsOptional()
   @IsString()
   lottoIdentifier?: string;
+}
+
+export class UpdatePostDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  content?: string;
+
+  @ApiPropertyOptional({ enum: POST_CONTENT_FORMATS })
+  @IsOptional()
+  @IsIn(POST_CONTENT_FORMATS)
+  contentFormat?: PostContentFormat;
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
+  originalFileName?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PostAttachmentDto)
+  attachments?: PostAttachmentDto[];
+
+  @ApiPropertyOptional({
+    description: 'Existing PostArchiveLink IDs to keep',
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @Type(() => Number)
+  @IsInt({ each: true })
+  keepArchiveLinkIds?: number[];
+
+  @ApiPropertyOptional({
+    description: 'New archive items to add (total kept + added <= 5)',
+    type: [ArchiveLinkInputDto],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => ArchiveLinkInputDto)
+  addArchiveLinks?: ArchiveLinkInputDto[];
 }
 
 export class ReportPostDto {
