@@ -23,6 +23,16 @@ import {
   pickNextShortsTriviaByDay,
   TriviaShortsDayType,
 } from '../../domain/constants/lotto-trivia.constants';
+import {
+  EveningShortsDataService,
+  HistoricalDrawRow,
+} from '../../domain/services/evening-shorts-data.service';
+import {
+  extractGameEFromRecommendedGames,
+  FridayPremiumShortsService,
+  injectMorningShortsLink,
+} from '../../domain/services/friday-premium-shorts.service';
+import { SlackNotifierService } from '../../../../common/services/slack-notifier.service';
 import { getAlgorithmDisplayInfo } from '../../../lottery-analysis/domain/constants/algorithm-display-names';
 import { PremiumCommand } from '../../../lottery-analysis/domain/services/executor/commands/premium-command';
 import { SeededRandom } from '../../../lottery-analysis/domain/strategies/premium/core/seeded-random';
@@ -63,6 +73,11 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     private readonly geminiService: GeminiService,
     private readonly googleTtsService: GoogleTtsService,
     @Optional() private readonly kmaWeatherService?: KmaWeatherService,
+    @Optional()
+    private readonly eveningShortsDataService: EveningShortsDataService = new EveningShortsDataService(),
+    @Optional()
+    private readonly fridayPremiumShortsService: FridayPremiumShortsService = new FridayPremiumShortsService(),
+    @Optional() private readonly slackNotifierService?: SlackNotifierService,
   ) {}
 
   async execute(command: GenerateShortsJobCommand) {
@@ -100,22 +115,50 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       }
     }
 
+    let result: { success: boolean; skipped: boolean; job: any };
     if (isTriviaShortsDayType(command.dayType)) {
-      return await this.generateTriviaShortsJob(targetEpisode, command.dayType);
-    }
-    if (command.dayType === ShortsDayType.FRI_RECOMMEND) {
-      return await this.generateFridayRecommendJob(
+      result = await this.generateTriviaShortsJob(
+        targetEpisode,
+        command.dayType,
+      );
+    } else if (command.dayType === ShortsDayType.MON_EVENING_TREND) {
+      result = await this.generateMondayEveningTrendJob(targetEpisode);
+    } else if (command.dayType === ShortsDayType.TUE_EVENING_BACKTEST) {
+      result = await this.generateTuesdayEveningBacktestJob(targetEpisode);
+    } else if (command.dayType === ShortsDayType.WED_EVENING_FACTCHECK) {
+      result = await this.generateWednesdayEveningFactcheckJob(targetEpisode);
+    } else if (command.dayType === ShortsDayType.THU_EVENING_SIGNAL) {
+      result = await this.generateThursdayEveningSignalJob(
         targetEpisode,
         latestDrawnEpisode,
       );
-    }
-    if (command.dayType === ShortsDayType.SAT_WEATHER) {
-      return await this.generateSaturdayWeatherJob(
+    } else if (command.dayType === ShortsDayType.FRI_RECOMMEND) {
+      result = await this.generateFridayRecommendJob(
         targetEpisode,
         latestDrawnEpisode,
       );
+    } else if (command.dayType === ShortsDayType.FRI_PREMIUM_ANALYSIS) {
+      result = await this.generateFridayPremiumAnalysisJob(targetEpisode);
+    } else if (command.dayType === ShortsDayType.SAT_WEATHER) {
+      result = await this.generateSaturdayWeatherJob(
+        targetEpisode,
+        latestDrawnEpisode,
+      );
+    } else {
+      result = await this.generateSundayReviewJob(targetEpisode);
     }
-    return await this.generateSundayReviewJob(targetEpisode);
+
+    if (result?.success && !result.skipped && result.job) {
+      void this.slackNotifierService?.notifyShortsJobCreated({
+        jobId: result.job.id,
+        episode: result.job.episode,
+        dayType: result.job.dayType,
+        title: result.job.title,
+        scheduledUploadAt: result.job.scheduledUploadAt,
+      });
+    }
+
+    return result;
   }
 
   private async generateTriviaShortsJob(
@@ -1167,20 +1210,462 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     }));
   }
 
-  private computeDefaultUploadTime(dayType: ShortsDayType): Date {
-    const now = new Date();
-    const target = new Date(now);
-    if (
-      dayType === ShortsDayType.SUN_REVIEW ||
-      dayType === ShortsDayType.SAT_WEATHER
-    ) {
-      target.setHours(12, 0, 0, 0);
-    } else {
-      target.setHours(18, 0, 0, 0);
-    }
-    if (target.getTime() <= now.getTime()) {
-      target.setTime(now.getTime() + 2 * 60 * 60 * 1000);
-    }
-    return target;
+  private async loadAllDrawnRows(): Promise<HistoricalDrawRow[]> {
+    const drawnWinnings = await prisma.winningNumber.findMany({
+      where: { isDrawn: true },
+      orderBy: { episode: 'asc' },
+    });
+    return drawnWinnings.map((w) => ({
+      episode: w.episode,
+      numbers: [
+        w.lt1WnNo,
+        w.lt2WnNo,
+        w.lt3WnNo,
+        w.lt4WnNo,
+        w.lt5WnNo,
+        w.lt6WnNo,
+      ].sort((a, b) => a - b),
+      bonus: w.ltBnsWnNo,
+    }));
   }
+
+  private async generateMondayEveningTrendJob(episode: number) {
+    const drawRows = await this.loadAllDrawnRows();
+    const trend =
+      this.eveningShortsDataService.computeWeeklyTrendData(drawRows);
+
+    const script = await this.geminiService.generateEveningDataShorts({
+      episode,
+      variant: 'TREND',
+      trend,
+    });
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+      { dayType: ShortsDayType.MON_EVENING_TREND },
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.MON_EVENING_TREND,
+      episode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
+      eveningData: {
+        variant: 'TREND' as const,
+        trend,
+      },
+      scenes: ttsResult.scenes,
+    };
+
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.MON_EVENING_TREND,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode,
+        dayType: ShortsDayType.MON_EVENING_TREND,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description: script.description,
+        tags: JSON.stringify(script.tags),
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
+  private async generateTuesdayEveningBacktestJob(episode: number) {
+    const [drawRows, usedJobs] = await Promise.all([
+      this.loadAllDrawnRows(),
+      prisma.youtubeShortsJob.findMany({
+        where: {
+          dayType: ShortsDayType.TUE_EVENING_BACKTEST,
+          status: { not: ShortsJobStatus.FAILED },
+          topicKey: { not: null },
+        },
+        select: { topicKey: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+
+    const usedKeys = usedJobs
+      .map((j) => j.topicKey)
+      .filter((k): k is string => Boolean(k));
+    const { topic } =
+      this.eveningShortsDataService.pickNextBacktestTopic(usedKeys);
+    const backtest = this.eveningShortsDataService.runExtremeBacktest(
+      topic,
+      drawRows,
+    );
+
+    const script = await this.geminiService.generateEveningSimSignalShorts({
+      episode,
+      variant: 'BACKTEST',
+      backtest,
+    });
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+      { dayType: ShortsDayType.TUE_EVENING_BACKTEST },
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.TUE_EVENING_BACKTEST,
+      episode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
+      eveningSimSignal: {
+        variant: 'BACKTEST' as const,
+        backtest,
+      },
+      scenes: ttsResult.scenes,
+    };
+
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.TUE_EVENING_BACKTEST,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode,
+        dayType: ShortsDayType.TUE_EVENING_BACKTEST,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description: script.description,
+        tags: JSON.stringify(script.tags),
+        topicKey: backtest.topicKey,
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
+  private async generateWednesdayEveningFactcheckJob(episode: number) {
+    const [drawRows, usedJobs] = await Promise.all([
+      this.loadAllDrawnRows(),
+      prisma.youtubeShortsJob.findMany({
+        where: {
+          dayType: ShortsDayType.WED_EVENING_FACTCHECK,
+          status: { not: ShortsJobStatus.FAILED },
+          topicKey: { not: null },
+        },
+        select: { topicKey: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+
+    const usedKeys = usedJobs
+      .map((j) => j.topicKey)
+      .filter((k): k is string => Boolean(k));
+    const { topic } =
+      this.eveningShortsDataService.pickNextFactcheckTopic(usedKeys);
+    const factcheck = this.eveningShortsDataService.computeFactcheckResult(
+      topic,
+      drawRows,
+    );
+
+    const script = await this.geminiService.generateEveningDataShorts({
+      episode,
+      variant: 'FACTCHECK',
+      factcheck,
+    });
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+      { dayType: ShortsDayType.WED_EVENING_FACTCHECK },
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.WED_EVENING_FACTCHECK,
+      episode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
+      eveningData: {
+        variant: 'FACTCHECK' as const,
+        factcheck,
+      },
+      scenes: ttsResult.scenes,
+    };
+
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.WED_EVENING_FACTCHECK,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode,
+        dayType: ShortsDayType.WED_EVENING_FACTCHECK,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description: script.description,
+        tags: JSON.stringify(script.tags),
+        topicKey: factcheck.topicKey,
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
+  private async generateThursdayEveningSignalJob(
+    targetEpisode: number,
+    prevRound: number,
+  ) {
+    const [prevWinning, prevPredictions] = await Promise.all([
+      prisma.winningNumber.findUnique({ where: { episode: prevRound } }),
+      prisma.prediction.findMany({
+        where: { episode: prevRound },
+        include: { algorithm: true },
+        take: 40,
+      }),
+    ]);
+
+    const prevWinningNumbers = prevWinning
+      ? [
+          prevWinning.lt1WnNo,
+          prevWinning.lt2WnNo,
+          prevWinning.lt3WnNo,
+          prevWinning.lt4WnNo,
+          prevWinning.lt5WnNo,
+          prevWinning.lt6WnNo,
+        ].sort((a, b) => a - b)
+      : [3, 11, 19, 25, 34, 42];
+    const prevBonusNumber = prevWinning?.ltBnsWnNo || 7;
+
+    const candidates = prevPredictions
+      .map((p) => {
+        const nums = this.parsePredictionNumbers(p.numbers);
+        if (!nums) return null;
+        const algoInfo = getAlgorithmDisplayInfo(p.algorithmType);
+        return {
+          algorithmType: p.algorithmType,
+          algorithmName: p.algorithm?.name || algoInfo.name,
+          tier:
+            p.algorithm?.tier === 'PREMIUM' ||
+            p.algorithmType.endsWith('_PREMIUM')
+              ? ('PREMIUM' as const)
+              : ('STANDARD' as const),
+          numbers: nums,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    const aiSignal = this.eveningShortsDataService.selectAlgorithmMvp({
+      prevEpisode: prevRound,
+      targetEpisode,
+      prevWinningNumbers,
+      prevBonusNumber,
+      candidates,
+    });
+
+    const script = await this.geminiService.generateEveningSimSignalShorts({
+      episode: targetEpisode,
+      variant: 'AI_SIGNAL',
+      aiSignal,
+    });
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+      { dayType: ShortsDayType.THU_EVENING_SIGNAL },
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.THU_EVENING_SIGNAL,
+      episode: targetEpisode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
+      eveningSimSignal: {
+        variant: 'AI_SIGNAL' as const,
+        aiSignal,
+      },
+      scenes: ttsResult.scenes,
+    };
+
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.THU_EVENING_SIGNAL,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode: targetEpisode,
+        dayType: ShortsDayType.THU_EVENING_SIGNAL,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description: script.description,
+        tags: JSON.stringify(script.tags),
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
+  private async generateFridayPremiumAnalysisJob(targetEpisode: number) {
+    const friRecommendJob = await prisma.youtubeShortsJob.findFirst({
+      where: {
+        episode: targetEpisode,
+        dayType: ShortsDayType.FRI_RECOMMEND,
+        status: { not: ShortsJobStatus.FAILED },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!friRecommendJob) {
+      throw new BadRequestException(
+        `제 ${targetEpisode}회 금요일 07:00 추천번호(FRI_RECOMMEND) 잡이 먼저 생성되어야 게임 E PREMIUM 분석을 생성할 수 있습니다.`,
+      );
+    }
+
+    const gameE = extractGameEFromRecommendedGames(
+      friRecommendJob.recommendedGames,
+    );
+    const drawRows = await this.loadAllDrawnRows();
+
+    const premiumAnalysis = this.fridayPremiumShortsService.analyzeGameE({
+      episode: targetEpisode,
+      sourceJobId: friRecommendJob.id,
+      morningVideoId: friRecommendJob.youtubeVideoId,
+      gameE,
+      drawRows,
+    });
+
+    const script = await this.geminiService.generateFridayPremiumShorts({
+      episode: targetEpisode,
+      morningShortsUrl: premiumAnalysis.morningShortsUrl,
+      gameLabel: premiumAnalysis.gameLabel,
+      algorithmName: premiumAnalysis.algorithmName,
+      numbers: premiumAnalysis.numbers,
+      stats: premiumAnalysis.stats,
+      geometry: premiumAnalysis.geometry,
+      cooccurrence: premiumAnalysis.cooccurrence,
+      historicalSim: premiumAnalysis.historicalSim,
+    });
+
+    const description = injectMorningShortsLink(
+      script.description,
+      friRecommendJob.youtubeVideoId,
+    );
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+      { dayType: ShortsDayType.FRI_PREMIUM_ANALYSIS },
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.FRI_PREMIUM_ANALYSIS,
+      episode: targetEpisode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
+      premiumAnalysis,
+      scenes: ttsResult.scenes,
+    };
+
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.FRI_PREMIUM_ANALYSIS,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode: targetEpisode,
+        dayType: ShortsDayType.FRI_PREMIUM_ANALYSIS,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description,
+        tags: JSON.stringify(script.tags),
+        sourceJobId: friRecommendJob.id,
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
+  private computeDefaultUploadTime(dayType: ShortsDayType): Date {
+    return computeDefaultUploadTime(dayType);
+  }
+}
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+const MORNING_07_DAY_TYPES = new Set<ShortsDayType>([
+  ShortsDayType.MON_TRIVIA,
+  ShortsDayType.TUE_TRIVIA,
+  ShortsDayType.WED_TRIVIA,
+  ShortsDayType.THU_TRIVIA,
+  ShortsDayType.FRI_RECOMMEND,
+]);
+
+export function computeDefaultUploadTime(
+  dayType: ShortsDayType,
+  now: Date = new Date(),
+): Date {
+  const kstNow = new Date(now.getTime() + KST_OFFSET_MS);
+  const year = kstNow.getUTCFullYear();
+  const month = kstNow.getUTCMonth();
+  const day = kstNow.getUTCDate();
+
+  let targetHourKst = 18;
+  if (
+    dayType === ShortsDayType.SUN_REVIEW ||
+    dayType === ShortsDayType.SAT_WEATHER
+  ) {
+    targetHourKst = 12;
+  } else if (MORNING_07_DAY_TYPES.has(dayType)) {
+    targetHourKst = 7;
+  }
+
+  let targetUtcMs =
+    Date.UTC(year, month, day, targetHourKst, 0, 0, 0) - KST_OFFSET_MS;
+
+  if (MORNING_07_DAY_TYPES.has(dayType)) {
+    // 전날 오후(14:00) 생성 시 다음 날 07:00 KST, 당일 07:00 이전 수동 생성 시 당일 07:00 KST
+    if (targetUtcMs <= now.getTime()) {
+      targetUtcMs =
+        Date.UTC(year, month, day + 1, targetHourKst, 0, 0, 0) - KST_OFFSET_MS;
+    }
+    return new Date(targetUtcMs);
+  }
+
+  if (targetUtcMs <= now.getTime()) {
+    targetUtcMs = now.getTime() + 2 * 60 * 60 * 1000;
+  }
+  return new Date(targetUtcMs);
 }

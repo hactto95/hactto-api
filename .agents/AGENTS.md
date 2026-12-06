@@ -28,6 +28,7 @@
 
 ## Pre-PR Requirements
 - Always run `npm run lint` and `npm run format` (or equivalent formatting/linting scripts) to ensure code quality before creating a Pull Request.
+- Any files automatically modified by Prettier (`npm run format`) or ESLint (`npm run lint`) MUST be staged (`git add`) and committed so that all formatting/lint changes are included in version control and the Pull Request (never leave them unstaged or discarded).
 ## Deployment / `main` Branch Guidelines
 - **No Direct Pushes**: Never push directly to the `main` branch. All changes to `main` MUST go through a Pull Request from `dev` to prevent unsynced code and pipeline failures.
 - **Pre-Deployment Local Verification**: Before triggering any deployment or merging to `main`, you MUST locally verify that the code compiles successfully by running a full build (`npm run build`) and passes all linting (`npm run lint`).
