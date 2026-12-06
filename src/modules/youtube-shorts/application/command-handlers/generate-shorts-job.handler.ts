@@ -148,6 +148,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
 
     const ttsResult = await this.googleTtsService.synthesizeScenes(
       script.scenes,
+      { dayType },
     );
 
     // 가드레일 3: 화면 표시용 trivia 메타데이터는 LLM 출력에 오염되지 않도록 정적 원본 데이터를 불변 바인딩
@@ -160,6 +161,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       height: 1920,
       totalFrames: ttsResult.totalFrames,
       title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
       trivia: {
         id: trivia.id,
         category: trivia.category,
@@ -276,6 +278,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
 
     const ttsResult = await this.googleTtsService.synthesizeScenes(
       script.scenes,
+      { dayType: ShortsDayType.FRI_RECOMMEND },
     );
 
     const manifest = {
@@ -287,6 +290,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       height: 1920,
       totalFrames: ttsResult.totalFrames,
       title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
       recommendation: {
         episode: targetEpisode,
         prevRound,
@@ -602,6 +606,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
 
     const ttsResult = await this.googleTtsService.synthesizeScenes(
       script.scenes,
+      { dayType: ShortsDayType.SAT_WEATHER },
     );
 
     const manifest = {
@@ -613,6 +618,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       height: 1920,
       totalFrames: ttsResult.totalFrames,
       title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
       weather: weatherPayload,
       scenes: ttsResult.scenes,
     };
@@ -769,6 +775,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
 
     const ttsResult = await this.googleTtsService.synthesizeScenes(
       script.scenes,
+      { dayType: ShortsDayType.SUN_REVIEW },
     );
 
     const reviewSummary = {
@@ -793,6 +800,7 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       height: 1920,
       totalFrames: ttsResult.totalFrames,
       title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
       review: reviewSummary,
       scenes: ttsResult.scenes,
     };

@@ -10,6 +10,7 @@ import {
   UnauthorizedException,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { CommandBus } from '@nestjs/cqrs';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -27,6 +28,10 @@ import {
 } from '../infrastructure/services/google-tts.service';
 import { SHORTS_LEGAL_DISCLAIMER } from '../../../common/services/gemini.service';
 import { sanitizeTriviaNarrationForTts } from '../domain/constants/lotto-trivia.constants';
+import {
+  SHORTS_TTS_VOICE_PRESETS,
+  isValidShortsTtsVoice,
+} from '../domain/constants/tts-voices.constants';
 
 @ApiTags('- YouTube Shorts Automation')
 @Controller()
@@ -78,6 +83,19 @@ export class YoutubeShortsController {
         latestDrawnEpisode: latestWinning?.episode || null,
         jobs,
       },
+    };
+  }
+
+  @ApiOperation({
+    summary:
+      '[Admin] 사용 가능한 YouTube 숏츠 Google TTS 보이스 프리셋 목록 조회',
+  })
+  @Admin()
+  @Get('manager/youtube-shorts/voices')
+  listTtsVoices() {
+    return {
+      success: true,
+      data: SHORTS_TTS_VOICE_PRESETS,
     };
   }
 
@@ -168,6 +186,7 @@ export class YoutubeShortsController {
       title?: string;
       description?: string;
       tags?: string[];
+      ttsVoice?: string;
       regenerateTts?: boolean;
       trivia?: Record<string, any>;
       recommendation?: Record<string, any>;
@@ -191,6 +210,23 @@ export class YoutubeShortsController {
     const manifest = JSON.parse(job.manifestJson);
     if (body.title?.trim()) {
       manifest.title = body.title.trim();
+    }
+
+    const requestedVoice = body.ttsVoice?.trim();
+    if (requestedVoice && !isValidShortsTtsVoice(requestedVoice)) {
+      throw new BadRequestException(
+        `지원하지 않는 TTS 보이스입니다: ${requestedVoice}`,
+      );
+    }
+    const voiceChanged = Boolean(
+      requestedVoice && requestedVoice !== manifest.ttsVoice,
+    );
+    const willSynthesizeTts = voiceChanged || Boolean(body.regenerateTts);
+
+    if (willSynthesizeTts && job.status !== ShortsJobStatus.READY_FOR_REVIEW) {
+      throw new ConflictException(
+        '검수 대기(READY_FOR_REVIEW) 상태에서만 TTS 음성을 재합성할 수 있습니다.',
+      );
     }
 
     // 가드레일 3: 루트 메타데이터(trivia / recommendation / review) 양방향 영속화
@@ -241,9 +277,12 @@ export class YoutubeShortsController {
           }
         }
 
-        // 가드레일 1 & 2: 대사가 변경되어 TTS 재합성이 필요한 씬만 선택적으로 재합성하고,
-        // 월/화/수/목 퀴즈 인트로(mon-intro / tue-intro / wed-intro / thu-intro)는 항상 postSpeechHoldMs: 3000(+90f)을 보장
-        if (body.regenerateTts && (narrationChanged || !scene.audioBase64)) {
+        // 보이스 변경 시에는 루프 이후 전체 씬을 일괄 재합성하므로 개별 씬 TTS 호출 생략
+        if (
+          !voiceChanged &&
+          body.regenerateTts &&
+          (narrationChanged || !scene.audioBase64)
+        ) {
           const isQuizQuestion =
             scene.id === 'mon-intro' ||
             scene.id === 'tue-intro' ||
@@ -261,7 +300,7 @@ export class YoutubeShortsController {
                       ? 3000
                       : 0,
               },
-              undefined,
+              manifest.ttsVoice || undefined,
               undefined,
               cursorFrame,
             );
@@ -301,6 +340,16 @@ export class YoutubeShortsController {
       manifest.totalFrames = cursorFrame;
     }
 
+    if (voiceChanged && Array.isArray(manifest.scenes)) {
+      const resynthesizedJob = await this.googleTtsService.synthesizeScenes(
+        manifest.scenes,
+        { voiceName: requestedVoice },
+      );
+      manifest.scenes = resynthesizedJob.scenes;
+      manifest.totalFrames = resynthesizedJob.totalFrames;
+      manifest.ttsVoice = resynthesizedJob.ttsVoice;
+    }
+
     let nextDescription = (body.description?.trim() || job.description)
       .replace(/->/g, '→')
       .replace(/<-/g, '←')
@@ -320,19 +369,36 @@ export class YoutubeShortsController {
       .replace(/</g, '［')
       .replace(/>/g, '］');
 
-    const updated = await prisma.youtubeShortsJob.update({
-      where: { id },
-      data: {
-        title: cleanTitle,
-        description: nextDescription,
-        tags: Array.isArray(body.tags) ? JSON.stringify(body.tags) : job.tags,
-        recommendedGames: manifest.recommendation?.recommendedGames
-          ? JSON.stringify(manifest.recommendation.recommendedGames)
-          : job.recommendedGames,
-        manifestJson: JSON.stringify(manifest),
-        totalFrames: manifest.totalFrames || job.totalFrames,
-      },
-    });
+    const updateData = {
+      title: cleanTitle,
+      description: nextDescription,
+      tags: Array.isArray(body.tags) ? JSON.stringify(body.tags) : job.tags,
+      recommendedGames: manifest.recommendation?.recommendedGames
+        ? JSON.stringify(manifest.recommendation.recommendedGames)
+        : job.recommendedGames,
+      manifestJson: JSON.stringify(manifest),
+      totalFrames: manifest.totalFrames || job.totalFrames,
+    };
+
+    let updated;
+    if (willSynthesizeTts) {
+      // TOCTOU 방지: 외부 TTS 호출 도중 상태가 RENDERING/DISPATCHED 등으로 변경되었다면 덮어쓰기 차단
+      const conditionalUpdate = await prisma.youtubeShortsJob.updateMany({
+        where: { id, status: ShortsJobStatus.READY_FOR_REVIEW },
+        data: updateData,
+      });
+      if (conditionalUpdate.count === 0) {
+        throw new ConflictException(
+          '음성 합성 도중 에피소드 상태가 변경되어 저장할 수 없습니다. 새로고침 후 다시 시도해 주세요.',
+        );
+      }
+      updated = await prisma.youtubeShortsJob.findUnique({ where: { id } });
+    } else {
+      updated = await prisma.youtubeShortsJob.update({
+        where: { id },
+        data: updateData,
+      });
+    }
 
     return {
       success: true,
