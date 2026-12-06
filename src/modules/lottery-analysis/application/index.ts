@@ -5,6 +5,7 @@ import { GetPredictionHistoryHandler } from './query-handlers/get-prediction-his
 import { GetPersonalWeightHandler } from './query-handlers/get-personal-weight.handler';
 import { GetAverageReliabilityHandler } from './query-handlers/get-average-reliability.handler';
 import { GetAverageReliabilitiesHandler } from './query-handlers/get-average-reliabilities.handler';
+import { GetAnalysisOverviewHandler } from './query-handlers/get-analysis-overview.handler';
 import { GetLatestBestPredictionHandler } from './query-handlers/get-latest-best-prediction.handler';
 import { GetUpcomingPredictionCountsHandler } from './query-handlers/get-upcoming-prediction-counts.handler';
 import { GetAlgorithmReliabilityHistoryHandler } from './query-handlers/get-algorithm-reliability-history.handler';
@@ -34,6 +35,7 @@ export const QueryHandlers = [
   GetPersonalWeightHandler,
   GetAverageReliabilityHandler,
   GetAverageReliabilitiesHandler,
+  GetAnalysisOverviewHandler,
   GetLatestBestPredictionHandler,
   GetUpcomingPredictionCountsHandler,
   GetAlgorithmReliabilityHistoryHandler,
