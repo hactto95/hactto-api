@@ -6,6 +6,7 @@ import { GithubActionsDispatcherService } from './infrastructure/services/github
 import { KmaWeatherService } from './infrastructure/services/kma-weather.service';
 import { EveningShortsDataService } from './domain/services/evening-shorts-data.service';
 import { FridayPremiumShortsService } from './domain/services/friday-premium-shorts.service';
+import { SaturdayUserWinnersService } from './domain/services/saturday-user-winners.service';
 import { GenerateShortsJobHandler } from './application/command-handlers/generate-shorts-job.handler';
 
 @Module({
@@ -17,6 +18,7 @@ import { GenerateShortsJobHandler } from './application/command-handlers/generat
     KmaWeatherService,
     EveningShortsDataService,
     FridayPremiumShortsService,
+    SaturdayUserWinnersService,
     GenerateShortsJobHandler,
   ],
   exports: [
@@ -25,6 +27,7 @@ import { GenerateShortsJobHandler } from './application/command-handlers/generat
     KmaWeatherService,
     EveningShortsDataService,
     FridayPremiumShortsService,
+    SaturdayUserWinnersService,
     GenerateShortsJobHandler,
   ],
 })

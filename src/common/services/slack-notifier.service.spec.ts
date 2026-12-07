@@ -158,4 +158,34 @@ describe('SlackNotifierService', () => {
       genFailBody.blocks.find((b: any) => b.type === 'actions').elements[0].url,
     ).toBe('https://hactto.com/system?tab=YOUTUBE_SHORTS');
   });
+
+  it('sends Slack delay alert when Saturday winning number draw is delayed', async () => {
+    const okPrimary = await service.notifyWinningNumberDrawDelayed({
+      expectedEpisode: 1206,
+      lastDrawnEpisode: 1205,
+      attempts: 15,
+      phase: 'PRIMARY',
+    });
+    expect(okPrimary).toBe(true);
+    const primaryBody = JSON.parse(
+      (global.fetch as jest.Mock).mock.calls[0][1].body,
+    );
+    expect(primaryBody.text).toContain('1206');
+    expect(primaryBody.text).toContain('갱신 지연');
+    expect(
+      primaryBody.blocks.find((b: any) => b.type === 'actions').elements[0].url,
+    ).toBe('https://hactto.com/system?tab=SYSTEM');
+
+    const okLate = await service.notifyWinningNumberDrawDelayed({
+      expectedEpisode: 1206,
+      lastDrawnEpisode: 1205,
+      attempts: 10,
+      phase: 'LATE_RETRY',
+    });
+    expect(okLate).toBe(true);
+    const lateBody = JSON.parse(
+      (global.fetch as jest.Mock).mock.calls[1][1].body,
+    );
+    expect(lateBody.text).toContain('최종 경보');
+  });
 });

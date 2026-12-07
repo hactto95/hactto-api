@@ -118,6 +118,37 @@ export const ALGORITHM_DISPLAY_MAP: Record<string, AlgorithmDisplayInfo> = {
   },
 };
 
+export const SHORT_ALGORITHM_NAME_MAP: Record<string, string> = {
+  // Weights
+  MAX_COUNT_WEIGHTS: '자리 최다',
+  TOTAL_MAX_COUNT_WEIGHTS: '전체 최다',
+  RECENT_MAX_COUNT_WEIGHTS: '최근 핫볼',
+  MIN_COUNT_WEIGHTS: '자리 최소',
+  TOTAL_MIN_COUNT_WEIGHTS: '장기 미출현',
+  RECENT_MIN_COUNT_WEIGHTS: '최근 콜드',
+
+  // Frequency
+  PAIR_FREQUENCY: '2수 궁합',
+  RECENT_PAIR_FREQUENCY: '최근 2수',
+  TRIPLET_FREQUENCY: '3수 시너지',
+  RECENT_TRIPLET_FREQUENCY: '최근 3수',
+
+  // Balance
+  SUM_BALANCE: '총합 균형',
+  RECENT_SUM_BALANCE: '최근 총합',
+  SUM_ODD_EVEN_BALANCE: '총합·홀짝',
+  RECENT_SUM_ODD_EVEN_BALANCE: '최근 복합',
+
+  // Premium
+  MUTUAL_INFORMATION_PREMIUM: '상호정보',
+  BAYESIAN_PREMIUM: '베이지안',
+  GRAPH_NETWORK_PREMIUM: '네트워크',
+  SPECTRAL_PREMIUM: '스펙트럴',
+  EVOLUTIONARY_PREMIUM: '진화최적화',
+  MCMC_PREMIUM: 'MCMC',
+  ENSEMBLE_PREMIUM: '앙상블',
+};
+
 export function getAlgorithmDisplayInfo(type: string): AlgorithmDisplayInfo {
   return (
     ALGORITHM_DISPLAY_MAP[type] || {
@@ -125,4 +156,10 @@ export function getAlgorithmDisplayInfo(type: string): AlgorithmDisplayInfo {
       description: '역대 로또 공공 데이터 기반의 통계 알고리즘',
     }
   );
+}
+
+export function getShortAlgorithmName(type?: string | null): string {
+  const key = String(type || '').trim();
+  if (!key) return 'AI 조합';
+  return SHORT_ALGORITHM_NAME_MAP[key] || 'AI 조합';
 }
