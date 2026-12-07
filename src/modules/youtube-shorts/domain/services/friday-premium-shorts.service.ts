@@ -16,6 +16,7 @@ export interface FridayGameEExtraction {
 }
 
 export interface FridayPremiumAnalysisPayload {
+  mode?: 'FRIDAY_GAME_E' | 'SUNDAY_WINNING';
   episode: number;
   sourceJobId: string;
   morningVideoId: string | null;
@@ -24,6 +25,8 @@ export interface FridayPremiumAnalysisPayload {
   algorithmName: string;
   tier: 'PREMIUM' | 'STANDARD';
   numbers: number[];
+  bonusNumber?: number;
+  profileClassification?: '정석 균형형' | '부분 편중형' | '희귀 이례형';
   stats: {
     sum: number;
     oddCount: number;
@@ -40,6 +43,12 @@ export interface FridayPremiumAnalysisPayload {
     occupiedRows: number;
     occupiedCols: number;
     points: Array<{ number: number; row: number; col: number }>;
+    centroid?: { row: number; col: number };
+    paths?: {
+      sequential: [number, number][];
+      mst: [number, number][];
+      hull: number[];
+    };
   };
   cooccurrence: {
     connectivityScore: number;
@@ -247,6 +256,7 @@ export class FridayPremiumShortsService {
     const summaryLine = `기하학 패턴 ${geometry.patternScore}점(${geometry.shapeType}) · 동반출현 연결도 ${insight.connectivityScore}점 · 역대 ${params.drawRows.length}회 중 ${totalWins}회 당첨 이력`;
 
     return {
+      mode: 'FRIDAY_GAME_E',
       episode: params.episode,
       sourceJobId: params.sourceJobId,
       morningVideoId,
@@ -275,6 +285,15 @@ export class FridayPremiumShortsService {
           row: p.row,
           col: p.col,
         })),
+        centroid: {
+          row: Number(geometry.centroid.row.toFixed(2)),
+          col: Number(geometry.centroid.col.toFixed(2)),
+        },
+        paths: {
+          sequential: geometry.paths.sequential,
+          mst: geometry.paths.mst,
+          hull: geometry.paths.hull,
+        },
       },
       cooccurrence: {
         connectivityScore: insight.connectivityScore,
@@ -294,6 +313,60 @@ export class FridayPremiumShortsService {
         totalWins,
         bestRankLabel,
       },
+      summaryLine,
+    };
+  }
+
+  /**
+   * 일요일 20:00 (SUN_WINNING_PREMIUM): 실제 추첨된 N회 1등 당첨번호를
+   * 점수 평가가 아닌 '역대 1등 분포 내 위치 프로파일링(정석 균형형 vs 희귀 이례형)' 관점으로 역해부.
+   */
+  analyzeWinningNumbers(params: {
+    episode: number;
+    winningNumbers: number[];
+    bonusNumber: number;
+    drawRows: HistoricalDrawRow[];
+  }): FridayPremiumAnalysisPayload {
+    const priorDraws = params.drawRows.filter(
+      (row) => row.episode !== params.episode,
+    );
+    const base = this.analyzeGameE({
+      episode: params.episode,
+      sourceJobId: `winning-${params.episode}`,
+      morningVideoId: null,
+      gameE: {
+        label: `제 ${params.episode}회 1등 번호`,
+        numbers: params.winningNumbers,
+        sourceName: '핵또 PREMIUM 역해부',
+        tier: 'PREMIUM',
+      },
+      drawRows: priorDraws,
+    });
+
+    const isGoldenSum = base.stats.sum >= 100 && base.stats.sum <= 175;
+    const isBalancedOdd = base.stats.oddCount >= 2 && base.stats.oddCount <= 4;
+    const isGoldenAc = base.stats.acValue >= 7;
+    const goldenSignals =
+      (isGoldenSum ? 1 : 0) +
+      (isBalancedOdd ? 1 : 0) +
+      (isGoldenAc ? 1 : 0) +
+      (base.geometry.patternScore >= 70 ? 1 : 0);
+
+    let profileClassification: '정석 균형형' | '부분 편중형' | '희귀 이례형' =
+      '부분 편중형';
+    if (goldenSignals >= 3) {
+      profileClassification = '정석 균형형';
+    } else if (goldenSignals <= 1) {
+      profileClassification = '희귀 이례형';
+    }
+
+    const summaryLine = `역대 1등 분포 프로파일: ${profileClassification} · ${base.geometry.shapeType} · 직전 ${priorDraws.length}회 중 ${base.historicalSim.totalWins}회 유사 당첨`;
+
+    return {
+      ...base,
+      mode: 'SUNDAY_WINNING',
+      bonusNumber: params.bonusNumber,
+      profileClassification,
       summaryLine,
     };
   }

@@ -73,37 +73,67 @@ export class TaskService {
     timeZone: 'Asia/Seoul',
   })
   async fetchRecentWinningNumbers() {
+    await this.runWinningNumberFetchCycle({
+      maxRetries: 15,
+      retryIntervalMs: 2 * 60 * 1000,
+      phase: 'PRIMARY',
+      updateProgress: true,
+    });
+  }
+
+  @Cron(HacttoCronExpression.SATURDAY_AT_10PM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async retryDelayedWinningNumbers() {
+    await this.runWinningNumberFetchCycle({
+      maxRetries: 10,
+      retryIntervalMs: 3 * 60 * 1000,
+      phase: 'LATE_RETRY',
+      updateProgress: false,
+    });
+  }
+
+  private async runWinningNumberFetchCycle(options: {
+    maxRetries: number;
+    retryIntervalMs: number;
+    phase: 'PRIMARY' | 'LATE_RETRY';
+    updateProgress: boolean;
+  }) {
     if (this.isFetchingWinningNumbers) {
       this.logger.warn(
-        'fetchRecentWinningNumbers is already running. Skipping duplicate execution.',
+        `fetchRecentWinningNumbers (${options.phase}) is already running. Skipping duplicate execution.`,
       );
       return;
     }
     this.isFetchingWinningNumbers = true;
-    this.logger.debug('🚀 Starting fetch recent winning numbers job...');
-    const maxRetries = 15; // 15 attempts
-    const retryIntervalMs = 2 * 60 * 1000; // 2 minutes
+    this.logger.debug(
+      `🚀 Starting fetch recent winning numbers job (${options.phase})...`,
+    );
+    const { maxRetries, retryIntervalMs, phase, updateProgress } = options;
+    let lastKnownEpisode = 0;
 
     try {
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          const today = new Date();
-          const estTime = new Date(
-            today.getFullYear(),
-            today.getMonth(),
-            today.getDate(),
-            21,
-            12,
-            0,
-          );
-          await this.systemStatusService.updateProgress(
-            5,
-            `신규 당첨번호 확인 중 (시도 ${attempt}/${maxRetries})`,
-            estTime.toISOString(),
-          );
+          if (updateProgress) {
+            const today = new Date();
+            const estTime = new Date(
+              today.getFullYear(),
+              today.getMonth(),
+              today.getDate(),
+              21,
+              12,
+              0,
+            );
+            await this.systemStatusService.updateProgress(
+              5,
+              `신규 당첨번호 확인 중 (시도 ${attempt}/${maxRetries})`,
+              estTime.toISOString(),
+            );
+          }
 
           this.logger.debug(
-            `Executing FetchRecentWinningNumberCommand (Attempt ${attempt}/${maxRetries})...`,
+            `Executing FetchRecentWinningNumberCommand [${phase}] (Attempt ${attempt}/${maxRetries})...`,
           );
           const result = (await this.commandBus.execute(
             new FetchRecentWinningNumberCommand(),
@@ -112,8 +142,12 @@ export class TaskService {
             episode: number;
           };
 
+          if (result?.episode) {
+            lastKnownEpisode = result.episode;
+          }
+
           this.logger.debug(
-            `Command execution result: ${JSON.stringify(result)}`,
+            `Command execution result [${phase}]: ${JSON.stringify(result)}`,
           );
 
           if (result.status === 'success') {
@@ -128,6 +162,8 @@ export class TaskService {
             this.logger.debug(`Triggering winning shops synchronization...`);
             await this.commandBus.execute(new FetchWinningShopsCommand());
             this.logger.debug(`Winning shops synchronization completed.`);
+
+            await this.triggerSaturdayUserWinnersShorts(result.episode);
             return;
           }
 
@@ -143,7 +179,7 @@ export class TaskService {
             `Expected new episode is not published yet (returned episode ${result.episode}). Waiting for retry...`,
           );
         } catch (error) {
-          this.logger.error(`Error on attempt ${attempt}:`, error);
+          this.logger.error(`Error on attempt ${attempt} [${phase}]:`, error);
         }
 
         if (attempt < maxRetries) {
@@ -155,11 +191,59 @@ export class TaskService {
       }
 
       this.logger.warn(
-        '⚠️ Reached max retries without drawing new numbers. Unlocking site as fallback.',
+        `⚠️ Reached max retries [${phase}] without drawing new numbers. Unlocking site as fallback.`,
       );
       await this.systemStatusService.setAnalysisStatus(false);
+
+      if (lastKnownEpisode === 0) {
+        try {
+          const latest = await prisma.winningNumber.findFirst({
+            where: { isDrawn: true },
+            orderBy: { episode: 'desc' },
+            select: { episode: true },
+          });
+          lastKnownEpisode = latest?.episode ?? 0;
+        } catch {
+          // ignore fallback lookup error
+        }
+      }
+
+      void this.slackNotifierService?.notifyWinningNumberDrawDelayed({
+        expectedEpisode: lastKnownEpisode + 1,
+        lastDrawnEpisode: lastKnownEpisode,
+        attempts: maxRetries,
+        phase,
+      });
     } finally {
       this.isFetchingWinningNumbers = false;
+    }
+  }
+
+  private async triggerSaturdayUserWinnersShorts(episode: number) {
+    if (
+      process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false' ||
+      process.env.SHORTS_WEEKEND_EVENING_ENABLED === 'false' ||
+      process.env.SHORTS_WEEKEND_SAT_ENABLED === 'false'
+    ) {
+      return;
+    }
+    this.logger.debug(
+      `🎬 Triggering chained Saturday 22:00 User Winners Shorts for episode ${episode}...`,
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.SAT_USER_WINNERS, episode),
+      );
+    } catch (error: any) {
+      this.logger.error(
+        `Failed to generate Saturday User Winners Shorts for episode ${episode}:`,
+        error,
+      );
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        episode,
+        dayType: ShortsDayType.SAT_USER_WINNERS,
+        errorMessage: error?.message || String(error),
+      });
     }
   }
 
@@ -823,6 +907,36 @@ export class TaskService {
       );
     } catch (error) {
       this.logger.error('Failed to generate Sunday Review Shorts:', error);
+    }
+  }
+
+  @Cron(HacttoCronExpression.SUNDAY_AT_3PM, {
+    timeZone: 'Asia/Seoul',
+  })
+  async generateSundayWinningPremiumShorts() {
+    if (
+      process.env.SHORTS_AUTO_GENERATE_ENABLED === 'false' ||
+      process.env.SHORTS_WEEKEND_EVENING_ENABLED === 'false' ||
+      process.env.SHORTS_WEEKEND_SUN_ENABLED === 'false'
+    ) {
+      return;
+    }
+    this.logger.debug(
+      '🎬 Triggering Sunday 15:00 KST -> 20:00 1st-Place PREMIUM Profiling Shorts generation...',
+    );
+    try {
+      await this.commandBus.execute(
+        new GenerateShortsJobCommand(ShortsDayType.SUN_WINNING_PREMIUM),
+      );
+    } catch (error: any) {
+      this.logger.error(
+        'Failed to generate Sunday Winning PREMIUM Shorts:',
+        error,
+      );
+      void this.slackNotifierService?.notifyShortsGenerationFailed({
+        dayType: ShortsDayType.SUN_WINNING_PREMIUM,
+        errorMessage: error?.message || String(error),
+      });
     }
   }
 

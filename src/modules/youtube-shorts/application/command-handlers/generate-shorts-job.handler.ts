@@ -32,6 +32,10 @@ import {
   FridayPremiumShortsService,
   injectMorningShortsLink,
 } from '../../domain/services/friday-premium-shorts.service';
+import {
+  SaturdayUserWinnersService,
+  UserPredictionCandidateInput,
+} from '../../domain/services/saturday-user-winners.service';
 import { SlackNotifierService } from '../../../../common/services/slack-notifier.service';
 import { getAlgorithmDisplayInfo } from '../../../lottery-analysis/domain/constants/algorithm-display-names';
 import { PremiumCommand } from '../../../lottery-analysis/domain/services/executor/commands/premium-command';
@@ -77,6 +81,8 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     private readonly eveningShortsDataService: EveningShortsDataService = new EveningShortsDataService(),
     @Optional()
     private readonly fridayPremiumShortsService: FridayPremiumShortsService = new FridayPremiumShortsService(),
+    @Optional()
+    private readonly saturdayUserWinnersService: SaturdayUserWinnersService = new SaturdayUserWinnersService(),
     @Optional() private readonly slackNotifierService?: SlackNotifierService,
   ) {}
 
@@ -87,12 +93,14 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     });
 
     const latestDrawnEpisode = latestWinning?.episode || 1150;
-    // 화요일·금요일은 다가올 추첨 회차(latest + 1), 일요일은 방금 추첨된 최신 회차(latest) 기준
+    // 평일·토요일 오전은 다가올 추첨 회차(latest + 1), 토요일 밤·일요일은 방금 추첨된 최신 회차(latest) 기준
+    const isPostDrawType =
+      command.dayType === ShortsDayType.SUN_REVIEW ||
+      command.dayType === ShortsDayType.SAT_USER_WINNERS ||
+      command.dayType === ShortsDayType.SUN_WINNING_PREMIUM;
     const targetEpisode =
       command.episode ||
-      (command.dayType === ShortsDayType.SUN_REVIEW
-        ? latestDrawnEpisode
-        : latestDrawnEpisode + 1);
+      (isPostDrawType ? latestDrawnEpisode : latestDrawnEpisode + 1);
 
     if (!command.force) {
       const existing = await prisma.youtubeShortsJob.findFirst({
@@ -144,6 +152,10 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
         targetEpisode,
         latestDrawnEpisode,
       );
+    } else if (command.dayType === ShortsDayType.SAT_USER_WINNERS) {
+      result = await this.generateSaturdayUserWinnersJob(targetEpisode);
+    } else if (command.dayType === ShortsDayType.SUN_WINNING_PREMIUM) {
+      result = await this.generateSundayWinningPremiumJob(targetEpisode);
     } else {
       result = await this.generateSundayReviewJob(targetEpisode);
     }
@@ -1618,6 +1630,260 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
     return { success: true, skipped: false, job };
   }
 
+  private async generateSaturdayUserWinnersJob(episode: number) {
+    const [winning, prevWinning] = await Promise.all([
+      prisma.winningNumber.findUnique({ where: { episode } }),
+      prisma.winningNumber.findUnique({ where: { episode: episode - 1 } }),
+    ]);
+
+    if (!winning || !winning.isDrawn) {
+      throw new BadRequestException(
+        `제 ${episode}회 당첨번호가 아직 추첨되지 않아 이용자 당첨 리포트(SAT_USER_WINNERS)를 생성할 수 없습니다.`,
+      );
+    }
+
+    const winningNumbers = [
+      winning.lt1WnNo,
+      winning.lt2WnNo,
+      winning.lt3WnNo,
+      winning.lt4WnNo,
+      winning.lt5WnNo,
+      winning.lt6WnNo,
+    ].sort((a, b) => a - b);
+    const bonusNumber = winning.ltBnsWnNo;
+
+    const prevWinningNumbers =
+      prevWinning && prevWinning.isDrawn
+        ? [
+            prevWinning.lt1WnNo,
+            prevWinning.lt2WnNo,
+            prevWinning.lt3WnNo,
+            prevWinning.lt4WnNo,
+            prevWinning.lt5WnNo,
+            prevWinning.lt6WnNo,
+          ]
+        : [];
+
+    const [userPredictions, personalPredictions, bannedWords] =
+      await Promise.all([
+        prisma.prediction.findMany({
+          where: { episode, userId: { not: null } },
+          include: { algorithm: true },
+        }),
+        prisma.personalPrediction.findMany({
+          where: { episode },
+        }),
+        prisma.bannedWord.findMany({ select: { word: true } }),
+      ]);
+
+    const candidates: UserPredictionCandidateInput[] = [];
+    const uniqueUserIds = new Set<string>();
+
+    for (const pred of userPredictions) {
+      if (!pred.userId) continue;
+      const nums = this.parsePredictionNumbers(pred.numbers);
+      if (!nums) continue;
+      uniqueUserIds.add(pred.userId);
+      const isPremium =
+        pred.algorithm?.tier === 'PREMIUM' ||
+        pred.algorithmType.endsWith('_PREMIUM');
+      candidates.push({
+        id: pred.id,
+        userId: pred.userId,
+        numbers: nums,
+        sourceType: 'ALGORITHM',
+        algorithmType: pred.algorithmType,
+        tier: isPremium ? 'PREMIUM' : 'STANDARD',
+        createdAt: pred.createdAt,
+      });
+    }
+
+    for (const pp of personalPredictions) {
+      const nums = [
+        pp.pp1WnNo,
+        pp.pp2WnNo,
+        pp.pp3WnNo,
+        pp.pp4WnNo,
+        pp.pp5WnNo,
+        pp.pp6WnNo,
+      ].filter((n) => Number.isInteger(n) && n >= 1 && n <= 45);
+      if (new Set(nums).size !== 6) continue;
+      uniqueUserIds.add(pp.userId);
+      candidates.push({
+        id: pp.id,
+        userId: pp.userId,
+        numbers: nums,
+        sourceType: 'PERSONAL',
+        tier: 'PERSONAL',
+        createdAt: pp.createdAt,
+      });
+    }
+
+    const users =
+      uniqueUserIds.size > 0
+        ? await prisma.user.findMany({
+            where: { id: { in: Array.from(uniqueUserIds) } },
+            select: { id: true, nickname: true },
+          })
+        : [];
+
+    const nicknameByUserId = new Map<string, string | null>(
+      users.map((u) => [u.id, u.nickname]),
+    );
+
+    const bannedSet = new Set(bannedWords.map((b) => b.word));
+    const isNicknameBlocked = (text: string): boolean => {
+      const normalized = text.replace(/[^가-힣a-zA-Z0-9]/g, '');
+      for (const word of bannedSet) {
+        if (word && (normalized.includes(word) || text.includes(word))) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const userWinners = this.saturdayUserWinnersService.buildPayload({
+      episode,
+      winningNumbers,
+      bonusNumber,
+      prevWinningNumbers,
+      candidates,
+      nicknameByUserId,
+      isNicknameBlocked,
+    });
+
+    const script =
+      await this.geminiService.generateSaturdayUserWinnersShorts(userWinners);
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+      { dayType: ShortsDayType.SAT_USER_WINNERS },
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.SAT_USER_WINNERS,
+      episode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
+      userWinners,
+      scenes: ttsResult.scenes,
+    };
+
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.SAT_USER_WINNERS,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode,
+        dayType: ShortsDayType.SAT_USER_WINNERS,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description: script.description,
+        tags: JSON.stringify(script.tags),
+        reviewSummary: JSON.stringify({
+          mode: userWinners.mode,
+          totalGeneratedGames: userWinners.totalGeneratedGames,
+          totalWinners: userWinners.totalWinners,
+          bestRank: userWinners.bestRank,
+          nearMissCount: userWinners.nearMissCount,
+        }),
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
+  private async generateSundayWinningPremiumJob(episode: number) {
+    const winning = await prisma.winningNumber.findUnique({
+      where: { episode },
+    });
+
+    if (!winning || !winning.isDrawn) {
+      throw new BadRequestException(
+        `제 ${episode}회 당첨번호가 아직 추첨되지 않아 1등 번호 PREMIUM 역해부(SUN_WINNING_PREMIUM)를 생성할 수 없습니다.`,
+      );
+    }
+
+    const winningNumbers = [
+      winning.lt1WnNo,
+      winning.lt2WnNo,
+      winning.lt3WnNo,
+      winning.lt4WnNo,
+      winning.lt5WnNo,
+      winning.lt6WnNo,
+    ].sort((a, b) => a - b);
+    const bonusNumber = winning.ltBnsWnNo;
+    const drawRows = await this.loadAllDrawnRows();
+
+    const premiumAnalysis =
+      this.fridayPremiumShortsService.analyzeWinningNumbers({
+        episode,
+        winningNumbers,
+        bonusNumber,
+        drawRows,
+      });
+
+    const script = await this.geminiService.generateSundayWinningPremiumShorts({
+      episode,
+      numbers: premiumAnalysis.numbers,
+      bonusNumber,
+      profileClassification:
+        premiumAnalysis.profileClassification || '부분 편중형',
+      stats: premiumAnalysis.stats,
+      geometry: premiumAnalysis.geometry,
+      cooccurrence: premiumAnalysis.cooccurrence,
+      historicalSim: premiumAnalysis.historicalSim,
+    });
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+      { dayType: ShortsDayType.SUN_WINNING_PREMIUM },
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.SUN_WINNING_PREMIUM,
+      episode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
+      premiumAnalysis,
+      scenes: ttsResult.scenes,
+    };
+
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.SUN_WINNING_PREMIUM,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode,
+        dayType: ShortsDayType.SUN_WINNING_PREMIUM,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description: script.description,
+        tags: JSON.stringify(script.tags),
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
   private computeDefaultUploadTime(dayType: ShortsDayType): Date {
     return computeDefaultUploadTime(dayType);
   }
@@ -1648,6 +1914,10 @@ export function computeDefaultUploadTime(
     dayType === ShortsDayType.SAT_WEATHER
   ) {
     targetHourKst = 12;
+  } else if (dayType === ShortsDayType.SAT_USER_WINNERS) {
+    targetHourKst = 22;
+  } else if (dayType === ShortsDayType.SUN_WINNING_PREMIUM) {
+    targetHourKst = 20;
   } else if (MORNING_07_DAY_TYPES.has(dayType)) {
     targetHourKst = 7;
   }
@@ -1665,7 +1935,9 @@ export function computeDefaultUploadTime(
   }
 
   if (targetUtcMs <= now.getTime()) {
-    targetUtcMs = now.getTime() + 2 * 60 * 60 * 1000;
+    const fallbackOffsetHours =
+      dayType === ShortsDayType.SAT_USER_WINNERS ? 1 : 2;
+    targetUtcMs = now.getTime() + fallbackOffsetHours * 60 * 60 * 1000;
   }
   return new Date(targetUtcMs);
 }

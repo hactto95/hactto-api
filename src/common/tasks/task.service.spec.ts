@@ -154,4 +154,110 @@ describe('TaskService', () => {
       delete process.env.AI_AUTO_POST_ENABLED;
     });
   });
+
+  describe('weekend evening shorts & draw delay Slack alerts', () => {
+    it('chains SAT_USER_WINNERS generation right after draw + analysis + shops succeed', async () => {
+      delete process.env.SHORTS_AUTO_GENERATE_ENABLED;
+      delete process.env.SHORTS_WEEKEND_EVENING_ENABLED;
+      delete process.env.SHORTS_WEEKEND_SAT_ENABLED;
+
+      const commandBusMock = {
+        execute: jest
+          .fn()
+          .mockResolvedValueOnce({ status: 'success', episode: 1206 })
+          .mockResolvedValue(undefined),
+      } as unknown as CommandBus;
+      const systemStatusMock = {
+        updateProgress: jest.fn().mockResolvedValue(undefined),
+        setAnalysisStatus: jest.fn().mockResolvedValue(undefined),
+      } as unknown as SystemStatusService;
+      const slackMock = {
+        notifyWinningNumberDrawDelayed: jest.fn().mockResolvedValue(true),
+        notifyShortsGenerationFailed: jest.fn().mockResolvedValue(true),
+      };
+
+      const service = new TaskService(
+        commandBusMock,
+        systemStatusMock,
+        honRepository,
+        {} as IPaymentRepository,
+        {} as PortoneClient,
+        undefined,
+        slackMock as any,
+      );
+
+      await service.fetchRecentWinningNumbers();
+
+      // 1: FetchRecentWinningNumber, 2: Analyze, 3: FetchWinningShops, 4: GenerateShortsJob(SAT_USER_WINNERS)
+      expect(commandBusMock.execute).toHaveBeenCalledTimes(4);
+      const fourthCmd = (commandBusMock.execute as jest.Mock).mock.calls[3][0];
+      expect(fourthCmd.dayType).toBe('SAT_USER_WINNERS');
+      expect(fourthCmd.episode).toBe(1206);
+      expect(slackMock.notifyWinningNumberDrawDelayed).not.toHaveBeenCalled();
+    });
+
+    it('sends Slack delay alert when all draw retries are exhausted without new episode', async () => {
+      const commandBusMock = {
+        execute: jest
+          .fn()
+          .mockResolvedValue({ status: 'waiting_new_episode', episode: 1205 }),
+      } as unknown as CommandBus;
+      const systemStatusMock = {
+        updateProgress: jest.fn().mockResolvedValue(undefined),
+        setAnalysisStatus: jest.fn().mockResolvedValue(undefined),
+      } as unknown as SystemStatusService;
+      const slackMock = {
+        notifyWinningNumberDrawDelayed: jest.fn().mockResolvedValue(true),
+      };
+
+      const service = new TaskService(
+        commandBusMock,
+        systemStatusMock,
+        honRepository,
+        {} as IPaymentRepository,
+        {} as PortoneClient,
+        undefined,
+        slackMock as any,
+      );
+
+      await (service as any).runWinningNumberFetchCycle({
+        maxRetries: 2,
+        retryIntervalMs: 0,
+        phase: 'PRIMARY',
+        updateProgress: false,
+      });
+
+      expect(systemStatusMock.setAnalysisStatus).toHaveBeenCalledWith(false);
+      expect(slackMock.notifyWinningNumberDrawDelayed).toHaveBeenCalledWith({
+        expectedEpisode: 1206,
+        lastDrawnEpisode: 1205,
+        attempts: 2,
+        phase: 'PRIMARY',
+      });
+    });
+
+    it('dispatches SUN_WINNING_PREMIUM on Sunday 15:00 when enabled', async () => {
+      delete process.env.SHORTS_AUTO_GENERATE_ENABLED;
+      delete process.env.SHORTS_WEEKEND_EVENING_ENABLED;
+      delete process.env.SHORTS_WEEKEND_SUN_ENABLED;
+
+      const commandBusMock = {
+        execute: jest.fn().mockResolvedValue(undefined),
+      } as unknown as CommandBus;
+
+      const service = new TaskService(
+        commandBusMock,
+        {} as SystemStatusService,
+        honRepository,
+        {} as IPaymentRepository,
+        {} as PortoneClient,
+      );
+
+      await service.generateSundayWinningPremiumShorts();
+
+      expect(commandBusMock.execute).toHaveBeenCalledTimes(1);
+      const cmd = (commandBusMock.execute as jest.Mock).mock.calls[0][0];
+      expect(cmd.dayType).toBe('SUN_WINNING_PREMIUM');
+    });
+  });
 });

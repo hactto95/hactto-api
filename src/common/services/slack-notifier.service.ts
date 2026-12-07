@@ -52,6 +52,13 @@ export interface ShortsGenerationFailedNotification {
   errorMessage: string;
 }
 
+export interface WinningNumberDrawDelayedNotification {
+  expectedEpisode: number;
+  lastDrawnEpisode: number;
+  attempts: number;
+  phase: 'PRIMARY' | 'LATE_RETRY';
+}
+
 const SHORTS_DAY_TYPE_LABELS: Record<string, string> = {
   MON_TRIVIA: '월 07:00 K-로또 퀴즈',
   MON_EVENING_TREND: '월 18:00 주간 번호 시그널',
@@ -64,7 +71,9 @@ const SHORTS_DAY_TYPE_LABELS: Record<string, string> = {
   FRI_RECOMMEND: '금 07:00 AI 5조합 추천',
   FRI_PREMIUM_ANALYSIS: '금 18:00 게임 E PREMIUM 분석',
   SAT_WEATHER: '토 12:00 날씨 유사 회차',
+  SAT_USER_WINNERS: '토 22:00 이용자 당첨 리포트',
   SUN_REVIEW: '일 12:00 당첨 복기',
+  SUN_WINNING_PREMIUM: '일 20:00 1등 번호 PREMIUM 해부',
 };
 
 export function formatShortsDayTypeLabel(dayType: string): string {
@@ -645,6 +654,82 @@ export class SlackNotifierService {
     } catch (err) {
       this.logger.error(
         'Failed to send shorts generation failure Slack notification:',
+        err,
+      );
+      return false;
+    }
+  }
+
+  async notifyWinningNumberDrawDelayed(
+    data: WinningNumberDrawDelayedNotification,
+  ): Promise<boolean> {
+    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+    if (!webhookUrl) {
+      this.logger.debug(
+        'SLACK_WEBHOOK_URL is not set. Skipping draw delayed Slack notification.',
+      );
+      return false;
+    }
+
+    const nowKst = new Date().toLocaleString('ko-KR', {
+      timeZone: 'Asia/Seoul',
+    });
+    const adminUrl = this.buildAdminUrl('SYSTEM');
+    const isFinal = data.phase === 'LATE_RETRY';
+    const headerText = isFinal
+      ? '🚨 [최종 경보] 토요일 로또 추첨 미갱신 (2차 재시도 실패)'
+      : '⚠️ 토요일 로또 추첨번호 갱신 지연 경보';
+    const guidance = isFinal
+      ? '22:00 자동 2차 재시도까지 완료했으나 동행복권 API가 아직 갱신되지 않았습니다. 국가 행사·방송 지연 여부를 확인 후 관리자 화면에서 수동 갱신해 주세요.'
+      : '국가 행사·방송 지연 등으로 동행복권 API가 아직 갱신되지 않았습니다. 22:00 KST에 자동 2차 재시도가 예정되어 있으며, 필요 시 관리자 화면에서 수동 갱신할 수 있습니다.';
+
+    const payload = {
+      text: `${headerText} · 예상 제 ${data.expectedEpisode}회`,
+      blocks: [
+        {
+          type: 'header',
+          text: {
+            type: 'plain_text',
+            text: headerText,
+            emoji: true,
+          },
+        },
+        {
+          type: 'section',
+          text: {
+            type: 'mrkdwn',
+            text: `*예상 회차:* 제 ${data.expectedEpisode}회 (현재 DB 최신: 제 ${data.lastDrawnEpisode}회)\n*시도 횟수:* ${data.attempts}회 모두 미갱신\n*발생 시각:* ${nowKst}\n*안내:* ${guidance}`,
+          },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '관리자 시스템 화면 열기',
+                emoji: false,
+              },
+              url: adminUrl,
+              style: 'danger',
+            },
+          ],
+        },
+      ],
+    };
+
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch (err) {
+      this.logger.error(
+        'Failed to send winning number draw delayed Slack notification:',
         err,
       );
       return false;
