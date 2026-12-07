@@ -14,9 +14,11 @@ export const HacttoCronExpression = {
   SATURDAY_AT_9_30AM: '0 30 9 * * 6',
   SATURDAY_AT_2PM: '0 0 14 * * 6',
   SATURDAY_AT_9PM: '0 0 21 * * 6',
+  SATURDAY_AT_10PM: '0 0 22 * * 6',
   SUNDAY_AT_3AM: '0 0 03 * * 7',
   SUNDAY_AT_9_30AM: '0 30 9 * * 0',
   SUNDAY_AT_10AM: '0 0 10 * * 0',
   SUNDAY_AT_1PM: '0 0 13 * * 0',
   SUNDAY_AT_2PM: '0 0 14 * * 0',
+  SUNDAY_AT_3PM: '0 0 15 * * 0',
 };

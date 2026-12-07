@@ -58,6 +58,12 @@ describe('tts-voices.constants', () => {
     expect(getDefaultTtsVoiceForDayType('FRI_PREMIUM_ANALYSIS')).toBe(
       'ko-KR-Chirp3-HD-Fenrir',
     );
+    expect(getDefaultTtsVoiceForDayType('SAT_USER_WINNERS')).toBe(
+      'ko-KR-Chirp3-HD-Kore',
+    );
+    expect(getDefaultTtsVoiceForDayType('SUN_WINNING_PREMIUM')).toBe(
+      'ko-KR-Chirp3-HD-Fenrir',
+    );
     expect(getDefaultTtsVoiceForDayType()).toBe('ko-KR-Neural2-C');
   });
 

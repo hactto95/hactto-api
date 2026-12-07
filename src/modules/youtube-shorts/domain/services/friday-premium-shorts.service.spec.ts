@@ -58,13 +58,36 @@ describe('FridayPremiumShortsService', () => {
     expect(result.morningShortsUrl).toBe(
       'https://youtube.com/shorts/vid-am-007',
     );
+    expect(result.mode).toBe('FRIDAY_GAME_E');
     expect(result.geometry.points).toHaveLength(6);
+    expect(result.geometry.centroid).toBeDefined();
+    expect(result.geometry.paths?.sequential).toHaveLength(5);
+    expect(result.geometry.paths?.hull.length).toBeGreaterThanOrEqual(3);
     expect(result.geometry.patternScore).toBeGreaterThanOrEqual(0);
     expect(result.cooccurrence.connectivityScore).toBeGreaterThanOrEqual(0);
     expect(result.historicalSim.win1).toBe(1); // matches episode 1201
     expect(result.historicalSim.win4).toBe(1); // matches 1204 (4 numbers: 11, 19, 25, 34)
     expect(result.historicalSim.win5).toBe(1); // matches 1202 (3 numbers: 3, 11, 19)
     expect(result.stats.sum).toBe(134);
+  });
+
+  it('profiles actual 1st-place winning numbers for Sunday 20:00 excluding the target episode from prior sim', () => {
+    const result = service.analyzeWinningNumbers({
+      episode: 1201,
+      winningNumbers: [3, 11, 19, 25, 34, 42],
+      bonusNumber: 7,
+      drawRows: sampleDraws,
+    });
+
+    expect(result.mode).toBe('SUNDAY_WINNING');
+    expect(result.bonusNumber).toBe(7);
+    expect(['정석 균형형', '부분 편중형', '희귀 이례형']).toContain(
+      result.profileClassification,
+    );
+    expect(result.historicalSim.totalEpisodesTested).toBe(3); // excludes 1201 itself
+    expect(result.historicalSim.win1).toBe(0);
+    expect(result.geometry.centroid).toBeDefined();
+    expect(result.geometry.paths?.sequential).toHaveLength(5);
   });
 
   it('injects 07:00 Shorts URL idempotently into description', () => {

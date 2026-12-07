@@ -36,6 +36,7 @@ export const SHORTS_TTS_VOICE_PRESETS: readonly ShortsTtsVoicePreset[] = [
       'FRI_RECOMMEND',
       'THU_EVENING_SIGNAL',
       'FRI_PREMIUM_ANALYSIS',
+      'SUN_WINNING_PREMIUM',
     ],
   },
   {
@@ -60,7 +61,11 @@ export const SHORTS_TTS_VOICE_PRESETS: readonly ShortsTtsVoicePreset[] = [
     gender: 'FEMALE',
     tone: '명확한 전달력의 아나운서 톤',
     engine: 'CHIRP3_HD',
-    recommendedDays: ['MON_EVENING_TREND', 'WED_EVENING_FACTCHECK'],
+    recommendedDays: [
+      'MON_EVENING_TREND',
+      'WED_EVENING_FACTCHECK',
+      'SAT_USER_WINNERS',
+    ],
   },
   {
     id: 'ko-KR-Neural2-C',
@@ -92,7 +97,9 @@ const DAY_TYPE_DEFAULT_VOICE_MAP: Record<string, string> = {
   FRI_RECOMMEND: 'ko-KR-Chirp3-HD-Fenrir',
   FRI_PREMIUM_ANALYSIS: 'ko-KR-Chirp3-HD-Fenrir',
   SAT_WEATHER: 'ko-KR-Chirp3-HD-Aoede',
+  SAT_USER_WINNERS: 'ko-KR-Chirp3-HD-Kore',
   SUN_REVIEW: 'ko-KR-Chirp3-HD-Charon',
+  SUN_WINNING_PREMIUM: 'ko-KR-Chirp3-HD-Fenrir',
 };
 
 export function isChirp3HdVoice(voiceName: string): boolean {

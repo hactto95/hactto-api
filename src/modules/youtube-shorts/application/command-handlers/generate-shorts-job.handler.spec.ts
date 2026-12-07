@@ -852,6 +852,22 @@ describe('GenerateShortsJobHandler & Tue/Thu Themed Trivia Rotation', () => {
       morning9Kst,
     );
     expect(friEvening.toISOString()).toBe('2026-12-07T09:00:00.000Z');
+
+    // Saturday 21:10 KST (12:10 UTC) -> same-day 22:00 KST (13:00 UTC)
+    const satNightKst = new Date('2026-12-05T12:10:00.000Z');
+    const satWinners = computeDefaultUploadTime(
+      ShortsDayType.SAT_USER_WINNERS,
+      satNightKst,
+    );
+    expect(satWinners.toISOString()).toBe('2026-12-05T13:00:00.000Z');
+
+    // Sunday 15:00 KST (06:00 UTC) -> same-day 20:00 KST (11:00 UTC)
+    const sunAfternoonKst = new Date('2026-12-06T06:00:00.000Z');
+    const sunPremium = computeDefaultUploadTime(
+      ShortsDayType.SUN_WINNING_PREMIUM,
+      sunAfternoonKst,
+    );
+    expect(sunPremium.toISOString()).toBe('2026-12-06T11:00:00.000Z');
   });
 
   it('throws clear error when FRI_PREMIUM_ANALYSIS runs before FRI_RECOMMEND exists', async () => {
