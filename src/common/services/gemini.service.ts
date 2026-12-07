@@ -937,6 +937,7 @@ ${trendLines}
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',
+            showSubscribeCta: true,
           },
         },
       ],
@@ -1115,6 +1116,7 @@ ${SHORTS_RETENTION_HOOK_RULES}
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',
+            showSubscribeCta: true,
           },
         },
       ],
@@ -1298,6 +1300,7 @@ ${SHORTS_RETENTION_HOOK_RULES}
           visualData: {
             phase: 'OUTRO',
             domain: 'hactto.com',
+            showSubscribeCta: true,
           },
         },
       ],
@@ -1500,6 +1503,7 @@ ${SHORTS_RETENTION_HOOK_RULES}
         visualData: {
           phase: 'OUTRO',
           domain: 'hactto.com',
+          showSubscribeCta: true,
         },
       },
     );
@@ -1627,6 +1631,7 @@ ${top3DescriptionLines.join('\n')}
       latestEpisode: number;
       hotTop5: Array<{ number: number; count: number }>;
       coldTop5: Array<{ number: number; droughtRounds: number }>;
+      decadeSummary?: Array<{ label: string; count: number; percent: number }>;
       highlightNote: string;
     };
     factcheck?: {
@@ -1646,6 +1651,12 @@ ${top3DescriptionLines.join('\n')}
         .map((x) => `${x.number}번`)
         .join(', ');
       const topCold = ctx.trend.coldTop5[0];
+      const topDecade = [...(ctx.trend.decadeSummary || [])].sort(
+        (a, b) => b.percent - a.percent,
+      )[0];
+      const decadeNarrationFallback = topDecade
+        ? `최근 5회 구간별 쏠림을 보면 ${topDecade.label} 구간이 ${topDecade.percent}%로 가장 강했습니다. ${ctx.trend.highlightNote}.`
+        : `${ctx.trend.highlightNote}. 이번 주 번호 선택 전 꼭 참고해 보세요!`;
       const fallback: ShortsScriptGenerationResult = {
         title: formatCuriosityShortsTitle(
           `제 ${ctx.episode}회 대비, 지금 가장 오래 안 나온 번호는?`,
@@ -1691,10 +1702,20 @@ ${top3DescriptionLines.join('\n')}
           {
             id: 'ev-trend-cold',
             type: 'BODY',
-            narration: `반면 최장기 미출현 1위는 ${topCold?.number ?? ''}번으로 무려 ${topCold?.droughtRounds ?? 0}회 연속 나오지 않고 있습니다! ${ctx.trend.highlightNote}.`,
+            narration: `반면 최장기 미출현 1위는 ${topCold?.number ?? ''}번으로 무려 ${topCold?.droughtRounds ?? 0}회 연속 나오지 않고 있습니다!`,
             subtitle: `최장 미출현 ${topCold?.number ?? '-'}번 (${topCold?.droughtRounds ?? 0}회 연속 미출현)`,
             minDurationMs: 2000,
             visualData: { phase: 'TREND_COLD' },
+          },
+          {
+            id: 'ev-trend-decade',
+            type: 'BODY',
+            narration: decadeNarrationFallback,
+            subtitle: topDecade
+              ? `구간별 쏠림 1위: ${topDecade.label} (${topDecade.percent}%)`
+              : ctx.trend.highlightNote,
+            minDurationMs: 1800,
+            visualData: { phase: 'TREND_DECADE' },
           },
           {
             id: 'scene-outro',
@@ -1702,27 +1723,33 @@ ${top3DescriptionLines.join('\n')}
             narration: HACTTO_OUTRO_NARRATION,
             subtitle: HACTTO_OUTRO_SUBTITLE,
             minDurationMs: 2000,
-            visualData: { phase: 'OUTRO', domain: 'hactto.com' },
+            visualData: {
+              phase: 'OUTRO',
+              domain: 'hactto.com',
+              showSubscribeCta: true,
+            },
           },
         ],
       };
 
       const prompt = `
 당신은 핵또(Hactto) 공식 AI 로또 분석 크리에이터입니다.
-제 ${ctx.episode}회 월요일 18시 주간 번호 시그널(HOT/COLD) 숏츠 대본을 JSON으로 작성해 주세요.
+제 ${ctx.episode}회 월요일 18시 주간 번호 시그널(HOT/COLD/구간별 쏠림) 숏츠 대본을 JSON으로 작성해 주세요.
 ${SHORTS_RETENTION_HOOK_RULES}
 [실데이터]
 - HOT TOP 5: ${ctx.trend.hotTop5.map((x) => `${x.number}번(${x.count}회)`).join(', ')}
 - COLD TOP 5: ${ctx.trend.coldTop5.map((x) => `${x.number}번(${x.droughtRounds}회 연속 미출현)`).join(', ')}
+- 구간별 쏠림: ${(ctx.trend.decadeSummary || []).map((x) => `${x.label}(${x.percent}%)`).join(', ') || '집계 중'}
 - 요약: ${ctx.trend.highlightNote}
 [JSON 스키마 (순수 JSON만)]
-{"title":"35자 이내 호기심 훅","hotNarration":"75자 이내","coldNarration":"85자 이내"}
+{"title":"35자 이내 호기심 훅","hotNarration":"65자 이내","coldNarration":"65자 이내","decadeNarration":"65자 이내"}
 `.trim();
       try {
         const parsed = await this.callGeminiJson<{
           title?: string;
           hotNarration?: string;
           coldNarration?: string;
+          decadeNarration?: string;
         }>(prompt);
         if (parsed?.title) {
           fallback.title = formatCuriosityShortsTitle(
@@ -1734,6 +1761,8 @@ ${SHORTS_RETENTION_HOOK_RULES}
           fallback.scenes[1].narration = parsed.hotNarration;
         if (parsed?.coldNarration)
           fallback.scenes[2].narration = parsed.coldNarration;
+        if (parsed?.decadeNarration)
+          fallback.scenes[3].narration = parsed.decadeNarration;
       } catch (err: any) {
         this.logger.warn(
           `MON_EVENING_TREND Gemini skipped: ${err?.message || err}`,
@@ -1797,7 +1826,11 @@ ${SHORTS_RETENTION_HOOK_RULES}
           narration: HACTTO_OUTRO_NARRATION,
           subtitle: HACTTO_OUTRO_SUBTITLE,
           minDurationMs: 2000,
-          visualData: { phase: 'OUTRO', domain: 'hactto.com' },
+          visualData: {
+            phase: 'OUTRO',
+            domain: 'hactto.com',
+            showSubscribeCta: true,
+          },
         },
       ],
     };
@@ -1925,7 +1958,11 @@ ${SHORTS_RETENTION_HOOK_RULES}
             narration: HACTTO_OUTRO_NARRATION,
             subtitle: HACTTO_OUTRO_SUBTITLE,
             minDurationMs: 2000,
-            visualData: { phase: 'OUTRO', domain: 'hactto.com' },
+            visualData: {
+              phase: 'OUTRO',
+              domain: 'hactto.com',
+              showSubscribeCta: true,
+            },
           },
         ],
       };
@@ -1989,7 +2026,11 @@ ${SHORTS_RETENTION_HOOK_RULES}
           narration: HACTTO_OUTRO_NARRATION,
           subtitle: HACTTO_OUTRO_SUBTITLE,
           minDurationMs: 2000,
-          visualData: { phase: 'OUTRO', domain: 'hactto.com' },
+          visualData: {
+            phase: 'OUTRO',
+            domain: 'hactto.com',
+            showSubscribeCta: true,
+          },
         },
       ],
     };
@@ -2098,7 +2139,11 @@ ${SHORTS_RETENTION_HOOK_RULES}
           narration: HACTTO_OUTRO_NARRATION,
           subtitle: HACTTO_OUTRO_SUBTITLE,
           minDurationMs: 2000,
-          visualData: { phase: 'OUTRO', domain: 'hactto.com' },
+          visualData: {
+            phase: 'OUTRO',
+            domain: 'hactto.com',
+            showSubscribeCta: true,
+          },
         },
       ],
     };

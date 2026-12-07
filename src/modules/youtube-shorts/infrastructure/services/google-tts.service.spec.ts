@@ -177,11 +177,13 @@ describe('GoogleTtsService', () => {
     const outro = result.scenes[3];
     expect(outro.type).toBe('OUTRO');
     expect(outro.narration).toBe(HACTTO_OUTRO_NARRATION);
-    expect(outro.narration).toBe('핵또닷컴에서 무료로 확인하세요!');
+    expect(outro.narration).toContain('구독');
+    expect(outro.narration).toContain('매일');
     expect(outro.narration).not.toContain('hactto.com');
     expect(outro.subtitle).toBe(HACTTO_OUTRO_SUBTITLE);
-    expect(outro.subtitle).toBe('무료 AI 로또 분석 · 지금 hactto.com 검색!');
+    expect(outro.subtitle).toContain('매일');
     expect(outro.subtitle).toContain('hactto.com');
+    expect(outro.visualData?.showSubscribeCta).toBe(true);
     expect(outro.minDurationMs).toBe(2000);
     expect(HACTTO_OUTRO_FRAMES).toBe(60);
     expect(outro.durationInFrames).toBeGreaterThanOrEqual(HACTTO_OUTRO_FRAMES);

@@ -34,3 +34,6 @@
 - **Pre-Deployment Local Verification**: Before triggering any deployment or merging to `main`, you MUST locally verify that the code compiles successfully by running a full build (`npm run build`) and passes all linting (`npm run lint`).
 - **Secure Secret Handling in CI/CD**: When modifying GitHub Actions workflows (`.yml`), NEVER use direct string interpolation for secrets (e.g., `echo "${{ secrets.VAR }}"`). ALWAYS pass secrets via `env` variables or Docker BuildKit secrets (`--mount=type=secret`) to prevent Bash syntax injection and runtime crashes.
 - **Branch Context Awareness**: When debugging CI/CD pipelines, explicitly verify your current git branch (`git status`) before committing to ensure fixes are applied to the correct branch (e.g., `main`).
+
+## Debate / Skill Trigger Rules
+- **Mandatory `/debate` Skill Usage**: Whenever the user enters `/debate` or `debate` (or asks for a debate / pros-and-cons confrontation), you MUST load and execute the `debate-swarm` skill (`/Users/soowan95/.gemini/antigravity/skills/debate-swarm/SKILL.md`) using a real multi-agent swarm (`pro` vs `con`, 3 rounds) and save the final decision report to `~/Documents/Debates/debate_decision_<slug>.md`. Never answer with a plain text summary instead of running `debate-swarm`.
