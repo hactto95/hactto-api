@@ -41,9 +41,10 @@ export const HACTTO_WEEKLY_INTRO_DURATION_MS = 2000; // 2.0 seconds @ 30fps
 export const HACTTO_WEEKLY_INTRO_FRAMES = 60;
 export const HACTTO_WEEKLY_INTRO_SUBTITLE = '핵또 주간 로또 숏츠';
 
-export const HACTTO_OUTRO_NARRATION = '핵또닷컴에서 무료로 확인하세요!';
+export const HACTTO_OUTRO_NARRATION =
+  '구독과 알림 설정으로 매일 로또 분석 받아보세요! 지금 핵또닷컴!';
 export const HACTTO_OUTRO_SUBTITLE =
-  '무료 AI 로또 분석 · 지금 hactto.com 검색!';
+  '구독·알림 설정으로 매일 분석 받기 · 지금 hactto.com 검색!';
 export const HACTTO_OUTRO_FRAMES = 60; // 2.0 seconds @ 30fps minimum
 export const SCENE_GAP_BUFFER_MS = 500;
 export const SHORTS_FPS = 30;
@@ -146,6 +147,11 @@ export class GoogleTtsService {
         narration: HACTTO_OUTRO_NARRATION,
         subtitle: HACTTO_OUTRO_SUBTITLE,
         minDurationMs: 2000,
+        visualData: {
+          phase: 'OUTRO',
+          domain: 'hactto.com',
+          showSubscribeCta: true,
+        },
       });
     }
 
