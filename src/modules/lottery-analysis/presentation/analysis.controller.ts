@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Logger,
   NotFoundException,
   ParseIntPipe,
   Post,
@@ -34,20 +35,26 @@ import { GetEpisodeBestPredictionQuery } from '../application/queries/get-episod
 @ApiTags('- Analysis')
 @Controller('Analysis')
 export class AnalysisController {
+  private readonly logger = new Logger(AnalysisController.name);
+
   constructor(
     private readonly commandBus: CommandBus,
     private readonly queryBus: QueryBus,
   ) {}
 
   @ApiOperation({
-    summary: 'Analyze the reliability of the algorithm',
+    summary: 'Analyze the reliability of the algorithm (STANDARD + PREMIUM)',
   })
   @Admin()
   @ResponseMessage('success.analyze')
   @Post('analyze')
-  async analyze(): Promise<void> {
+  analyze(): void {
     const command = new AnalyzeCommand();
-    return await this.commandBus.execute(command);
+    void this.commandBus.execute(command).catch((err) => {
+      this.logger.error(
+        `Background algorithm analysis failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
   }
 
   @ApiOperation({

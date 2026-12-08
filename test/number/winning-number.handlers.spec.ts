@@ -15,7 +15,7 @@ import { GetAllLotteryBallStatusesHandler } from '../../src/modules/number/appli
 import { DomainWinningNumber } from '../../src/modules/number/domain/aggregates/winning-number.entity';
 import { WinningNumberDrawer } from '../../src/modules/number/domain/services/winning-number-drawer';
 import { RedisService } from '../../src/helpers/redis/application/redis.service';
-import { EventPublisher, QueryBus } from '@nestjs/cqrs';
+import { CommandBus, EventPublisher, QueryBus } from '@nestjs/cqrs';
 
 describe('WinningNumber CQRS Handlers', () => {
   let fetchWinningNumbersHandler: FetchWinningNumbersHandler;
@@ -29,6 +29,7 @@ describe('WinningNumber CQRS Handlers', () => {
   let mockRedisService: any;
   let mockEventPublisher: any;
   let mockQueryBus: any;
+  let mockCommandBus: any;
 
   beforeEach(async () => {
     mockRepository = {
@@ -60,6 +61,10 @@ describe('WinningNumber CQRS Handlers', () => {
       execute: jest.fn().mockResolvedValue({ status: 'HOT' }),
     };
 
+    mockCommandBus = {
+      execute: jest.fn().mockResolvedValue(undefined),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FetchWinningNumbersHandler,
@@ -86,6 +91,10 @@ describe('WinningNumber CQRS Handlers', () => {
         {
           provide: QueryBus,
           useValue: mockQueryBus,
+        },
+        {
+          provide: CommandBus,
+          useValue: mockCommandBus,
         },
       ],
     }).compile();
