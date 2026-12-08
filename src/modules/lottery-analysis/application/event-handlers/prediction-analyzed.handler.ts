@@ -29,6 +29,7 @@ export class PredictionAnalyzedHandler implements IEventHandler<PredictionAnalyz
     }
 
     // 2. 알고리즘 통계 캐시 무효화
+    await this.redisService.del('algorithm:all:overview:v1');
     await this.redisService.del('algorithm:all:average-reliability');
     await this.redisService.del('algorithm:all:averages-list');
     const algorithms = await this.algorithmRepository.findAll();
