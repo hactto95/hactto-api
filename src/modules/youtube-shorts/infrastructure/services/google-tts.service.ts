@@ -69,6 +69,8 @@ export function normalizeTtsPronunciation(text: string): string {
       // 괄호 안 영문/부연 표기(예: 로또(lotto), 비너스(Venus), 핵또(Hactto))는 TTS 발화에서 제외
       .replace(/\([^()]*\)/g, '')
       .replace(/（[^（）]*）/g, '')
+      // 동아시아 책·작품·인용 문장부호(『』「」《》〈〉【】〔〕)는 기호만 제거하고 내부 텍스트는 그대로 발음
+      .replace(/[『』「」《》〈〉【】〔〕]/g, '')
       // "로또 6/45" 또는 "6/45"는 분수("45분의 6")나 "육사오" 대신 자연스럽게 "로또"로 발음
       .replace(/로또\s*6\s*\/\s*45(?=[^\d]|$)/g, '로또')
       .replace(/(^|[^\d])6\s*\/\s*45\s*로또/g, '$1로또')
