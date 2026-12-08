@@ -28,6 +28,11 @@ import { RequestParser } from '../../../common/utils/request-parser';
 import { HonService, MinigameType } from '../application/hon.service';
 import { PaymentService } from '../application/payment.service';
 import { BadWordsService } from '../application/bad-words.service';
+import {
+  UserProfileStatsService,
+  normalizeProfileVisibility,
+  ProfileVisibilitySettings,
+} from '../application/user-profile-stats.service';
 import { prisma } from '../../../libs/prisma';
 import { InquiryType } from '../../../generated/prisma/enums';
 import { CreateInquiryDto } from './dtos/requests/create-inquiry-request.dto';
@@ -43,6 +48,7 @@ export class UserController {
     private readonly paymentService: PaymentService,
     private readonly requestParser: RequestParser,
     private readonly badWordsService: BadWordsService,
+    private readonly userProfileStatsService: UserProfileStatsService,
   ) {}
 
   @ApiOperation({ summary: 'Get current user profile' })
@@ -56,6 +62,81 @@ export class UserController {
     });
     if (!user) throw new NotFoundException('방문자를 찾을 수 없습니다.');
     return { success: true, data: user };
+  }
+
+  @ApiOperation({
+    summary: 'Get aggregated profile activity, winning, and community stats',
+  })
+  @UseGuards(JwtAuthGuard)
+  @Get('profile-stats')
+  async getProfileStats() {
+    const userId = this.requestParser.getUserId();
+    if (!userId) throw new BadRequestException('User ID가 유효하지 않습니다.');
+    const data = await this.userProfileStatsService.getProfileStats(userId);
+    return { success: true, data };
+  }
+
+  @ApiOperation({
+    summary: 'Get current user public profile visibility settings',
+  })
+  @UseGuards(JwtAuthGuard)
+  @Get('profile-visibility')
+  async getProfileVisibility() {
+    const userId = this.requestParser.getUserId();
+    if (!userId) throw new BadRequestException('User ID가 유효하지 않습니다.');
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { profileVisibility: true },
+    });
+    if (!user) throw new NotFoundException('방문자를 찾을 수 없습니다.');
+    return {
+      success: true,
+      data: normalizeProfileVisibility(user.profileVisibility),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Update current user public profile visibility settings',
+  })
+  @UseGuards(JwtAuthGuard)
+  @Patch('profile-visibility')
+  async updateProfileVisibility(
+    @Body() body: Partial<ProfileVisibilitySettings>,
+  ) {
+    const userId = this.requestParser.getUserId();
+    if (!userId) throw new BadRequestException('User ID가 유효하지 않습니다.');
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { profileVisibility: true },
+    });
+    if (!user) throw new NotFoundException('방문자를 찾을 수 없습니다.');
+
+    const current = normalizeProfileVisibility(user.profileVisibility);
+    const next: ProfileVisibilitySettings = {
+      showPredictionStats:
+        typeof body?.showPredictionStats === 'boolean'
+          ? body.showPredictionStats
+          : current.showPredictionStats,
+      showFavoriteNumbers:
+        typeof body?.showFavoriteNumbers === 'boolean'
+          ? body.showFavoriteNumbers
+          : current.showFavoriteNumbers,
+      showCommunityStats:
+        typeof body?.showCommunityStats === 'boolean'
+          ? body.showCommunityStats
+          : current.showCommunityStats,
+      showJoinedAt:
+        typeof body?.showJoinedAt === 'boolean'
+          ? body.showJoinedAt
+          : current.showJoinedAt,
+    };
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { profileVisibility: next as unknown as object },
+    });
+
+    return { success: true, data: next };
   }
 
   @ApiOperation({ summary: 'Check if nickname exists' })
@@ -559,22 +640,40 @@ export class UserController {
   async getUserProfile(@Param('userId') targetUserId: string) {
     const user = await prisma.user.findUnique({
       where: { id: targetUserId },
-      select: { nickname: true, avatarUrl: true },
+      select: {
+        nickname: true,
+        avatarUrl: true,
+        createdAt: true,
+        profileVisibility: true,
+      },
     });
 
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
-    const winningPosts = await prisma.post.findMany({
-      where: {
-        userId: targetUserId,
-        lottoRank: { not: null, lte: 5 },
-        isDeleted: false,
-        isBlocked: false,
-      },
-      select: { lottoRank: true },
-    });
+    const visibility = normalizeProfileVisibility(user.profileVisibility);
+    const needStatsService =
+      visibility.showPredictionStats ||
+      visibility.showFavoriteNumbers ||
+      visibility.showCommunityStats;
+
+    const [winningPosts, profileStats] = await Promise.all([
+      visibility.showCommunityStats
+        ? prisma.post.findMany({
+            where: {
+              userId: targetUserId,
+              lottoRank: { not: null, lte: 5 },
+              isDeleted: false,
+              isBlocked: false,
+            },
+            select: { lottoRank: true },
+          })
+        : Promise.resolve([] as { lottoRank: number | null }[]),
+      needStatsService
+        ? this.userProfileStatsService.getProfileStats(targetUserId)
+        : Promise.resolve(null),
+    ]);
 
     const winningStats = {
       1: 0,
@@ -590,12 +689,58 @@ export class UserController {
       }
     });
 
+    const buckets =
+      visibility.showPredictionStats && profileStats
+        ? {
+            all: {
+              ...profileStats.buckets.all,
+              favoriteNumbers: visibility.showFavoriteNumbers
+                ? profileStats.buckets.all.favoriteNumbers
+                : [],
+            },
+            prediction: {
+              ...profileStats.buckets.prediction,
+              favoriteNumbers: visibility.showFavoriteNumbers
+                ? profileStats.buckets.prediction.favoriteNumbers
+                : [],
+            },
+            personalAnalysis: {
+              ...profileStats.buckets.personalAnalysis,
+              favoriteNumbers: visibility.showFavoriteNumbers
+                ? profileStats.buckets.personalAnalysis.favoriteNumbers
+                : [],
+            },
+          }
+        : null;
+
+    const favoriteNumbers =
+      visibility.showFavoriteNumbers && profileStats
+        ? {
+            all: profileStats.buckets.all.favoriteNumbers,
+            prediction: profileStats.buckets.prediction.favoriteNumbers,
+            personalAnalysis:
+              profileStats.buckets.personalAnalysis.favoriteNumbers,
+          }
+        : null;
+
     return {
       success: true,
       data: {
         nickname: user.nickname,
         avatarUrl: user.avatarUrl,
-        winningStats,
+        joinedAt: visibility.showJoinedAt ? user.createdAt : null,
+        visibility,
+        winningStats: visibility.showCommunityStats ? winningStats : null,
+        buckets,
+        favoriteNumbers,
+        community:
+          visibility.showCommunityStats && profileStats
+            ? {
+                postCount: profileStats.community.postCount,
+                receivedLikes: profileStats.community.receivedLikes,
+                verifiedWinCount: winningPosts.length,
+              }
+            : null,
       },
     };
   }
