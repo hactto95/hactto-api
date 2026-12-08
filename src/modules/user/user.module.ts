@@ -14,6 +14,7 @@ import { BadWordsService } from './application/bad-words.service';
 import { PersonalPredictionController } from './presentation/personal-prediction.controller';
 import { ArchiveController } from './presentation/archive.controller';
 import { ArchiveService } from './application/archive.service';
+import { UserProfileStatsService } from './application/user-profile-stats.service';
 import { PersonalAnalysisAutoSaveService } from './application/personal-analysis-autosave.service';
 import { USER_REPOSITORY_TOKEN } from './domain/ports/user.port';
 import { InfraUserRepository } from './infrastructure/adapters/infra-user.repository';
@@ -76,6 +77,7 @@ import { AuthModule } from '../auth/auth.module';
     BadWordsService,
     PersonalAnalysisAutoSaveService,
     ArchiveService,
+    UserProfileStatsService,
     ...CommandHandlers,
     ...QueryHandlers,
   ],
@@ -90,6 +92,7 @@ import { AuthModule } from '../auth/auth.module';
     BadWordsService,
     PersonalAnalysisAutoSaveService,
     ArchiveService,
+    UserProfileStatsService,
     PostArchiveLinkService,
   ],
 })
