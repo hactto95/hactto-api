@@ -113,6 +113,19 @@ describe('GoogleTtsService', () => {
         normalizeTtsPronunciation('핵또(Hactto)는 스마트합니다 (참고용).'),
       ).toBe('핵또는 스마트합니다.');
     });
+
+    it('strips East Asian book/quotation brackets (『』「」《》〈〉【】〔〕) while preserving inner text', () => {
+      expect(
+        normalizeTtsPronunciation(
+          '유클리드의 『원론』과 《달 속의 여인》, 〈알리바바와 40인의 도적〉 이야기!',
+        ),
+      ).toBe('유클리드의 원론과 달 속의 여인, 알리바바와 40인의 도적 이야기!');
+      expect(
+        normalizeTtsPronunciation(
+          '피보나치는 『산반서(Liber Abaci)』에서 「숫자 0」과 【이진법】을 〔소개〕했습니다.',
+        ),
+      ).toBe('피보나치는 산반서에서 숫자 0과 이진법을 소개했습니다.');
+    });
   });
 
   describe('parseMp3DurationMs', () => {
