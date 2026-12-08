@@ -3,9 +3,10 @@ model User {
   ip           String?
   email        String?   @unique
   password     String?
-  nickname     String?   @unique @db.VarChar(30)
-  avatarUrl    String?   @map("avatar_url") @db.VarChar(500)
-  provider     String    @default("local")
+  nickname          String?   @unique @db.VarChar(30)
+  avatarUrl         String?   @map("avatar_url") @db.VarChar(500)
+  profileVisibility Json?     @map("profile_visibility")
+  provider          String    @default("local")
   providerId   String?   @map("provider_id")
   restoreToken String?   @unique @map("restore_token")
   createdAt    DateTime  @default(now()) @map("created_at")
