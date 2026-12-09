@@ -46,6 +46,13 @@ export class ArchiveController {
     return this.archiveService.getArchive(this.extractUserId(req));
   }
 
+  @ApiOperation({ summary: '보관함 자동 채점 및 누적 당첨 성과 요약 조회' })
+  @ResponseMessage('success.read')
+  @Get('summary')
+  async getArchiveSummary(@Req() req: any) {
+    return this.archiveService.getArchiveSummary(this.extractUserId(req));
+  }
+
   @ApiOperation({ summary: '아카이브 항목 상세 분석 지연 조회' })
   @ResponseMessage('success.read')
   @Get('items/:itemType/:id/detail')
@@ -97,6 +104,28 @@ export class ArchiveController {
   ) {
     await this.archiveService.deletePersonalItem(this.extractUserId(req), id);
     return { deleted: true };
+  }
+
+  @ApiOperation({
+    summary: 'QR 스캔 로또 번호를 분석(HON 소모) 없이 보관함에 무료 저장',
+  })
+  @ResponseMessage('success.create')
+  @Post('import-scanned')
+  async importScanned(
+    @Req() req: any,
+    @Body()
+    body: {
+      episode?: number | null;
+      games?: number[][];
+      folderId?: number | null;
+    },
+  ) {
+    return this.archiveService.importScannedGames(
+      this.extractUserId(req),
+      body?.episode ?? null,
+      body?.games ?? [],
+      body?.folderId ?? null,
+    );
   }
 
   @ApiOperation({ summary: '커스텀 폴더 생성 (N-depth 하위 폴더 지원)' })

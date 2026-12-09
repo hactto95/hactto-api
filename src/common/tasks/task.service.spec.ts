@@ -3,7 +3,6 @@ import { TaskService } from './task.service';
 import { SystemStatusService } from '../utils/system-status/system-status.service';
 import { IHonRepository } from '../../modules/user/domain/ports/hon.port';
 import { IPaymentRepository } from '../../modules/user/domain/ports/payment.port';
-import { PortoneClient } from '../../modules/user/infrastructure/clients/portone.client';
 import { prisma } from '../../libs/prisma';
 
 jest.mock('../../libs/prisma', () => ({
@@ -45,7 +44,6 @@ describe('TaskService', () => {
       {} as SystemStatusService,
       honRepository,
       {} as IPaymentRepository,
-      {} as PortoneClient,
     );
   });
 
@@ -129,7 +127,6 @@ describe('TaskService', () => {
         {} as SystemStatusService,
         honRepository,
         {} as IPaymentRepository,
-        {} as PortoneClient,
       );
 
       await service.publishWeeklyAiBriefing();
@@ -145,7 +142,6 @@ describe('TaskService', () => {
         {} as SystemStatusService,
         honRepository,
         {} as IPaymentRepository,
-        {} as PortoneClient,
       );
 
       await service.publishWeeklyAiBriefing();
@@ -181,7 +177,6 @@ describe('TaskService', () => {
         systemStatusMock,
         honRepository,
         {} as IPaymentRepository,
-        {} as PortoneClient,
         undefined,
         slackMock as any,
       );
@@ -215,7 +210,6 @@ describe('TaskService', () => {
         systemStatusMock,
         honRepository,
         {} as IPaymentRepository,
-        {} as PortoneClient,
         undefined,
         slackMock as any,
       );
@@ -250,7 +244,6 @@ describe('TaskService', () => {
         {} as SystemStatusService,
         honRepository,
         {} as IPaymentRepository,
-        {} as PortoneClient,
       );
 
       await service.generateSundayWinningPremiumShorts();

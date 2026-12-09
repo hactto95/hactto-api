@@ -3,26 +3,174 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  Logger,
+  OnModuleInit,
 } from '@nestjs/common';
 import {
   IPaymentRepository,
   PAYMENT_REPOSITORY_TOKEN,
 } from '../domain/ports/payment.port';
 import { PaymentAggregate } from '../domain/aggregates/payment.aggregate';
-import { PortoneClient } from '../infrastructure/clients/portone.client';
 import { HonService } from './hon.service';
 import { randomUUID } from 'crypto';
-
 import { prisma } from '../../../libs/prisma';
 
+export const EVENT_PAYMENT_KEY_PREFIX = 'event-free-';
+export const MAX_EVENT_FREE_HON_PER_USER = 600;
+export const SETTING_PAYMENT_MODE = 'payment_mode';
+
+export type PaymentMode = 'EVENT' | 'LIVE';
+
+export interface RevokeEventPaymentsResult {
+  revokedSubscriptions: number;
+  revokedUsers: number;
+  revokedHonTotal: number;
+  revokedPayments: number;
+}
+
+export interface PaymentModeConfig {
+  mode: PaymentMode;
+  updatedAt: string | null;
+  lastRevokeResult: RevokeEventPaymentsResult | null;
+}
+
+const HON_PACK_AMOUNTS: Record<number, number> = {
+  1000: 30,
+  3000: 100,
+  5000: 200,
+};
+
 @Injectable()
-export class PaymentService {
+export class PaymentService implements OnModuleInit {
+  private readonly logger = new Logger(PaymentService.name);
+  private static readonly MODE_CACHE_TTL_MS = 5_000;
+  private cachedMode: PaymentMode =
+    (process.env.PAYMENT_MODE || 'EVENT').toUpperCase() === 'LIVE'
+      ? 'LIVE'
+      : 'EVENT';
+  private cachedModeAt = 0;
+
   constructor(
     @Inject(PAYMENT_REPOSITORY_TOKEN)
     private readonly paymentRepository: IPaymentRepository,
-    private readonly portoneClient: PortoneClient,
     private readonly honService: HonService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    const config = await this.getPaymentModeConfig();
+    if (config.mode === 'LIVE') {
+      try {
+        const result = await this.revokeEventPayments();
+        if (result.revokedPayments > 0 || result.revokedSubscriptions > 0) {
+          this.logger.log(
+            `[PG Live Transition] Auto-revoked event grants: ${JSON.stringify(result)}`,
+          );
+        }
+      } catch (err) {
+        this.logger.error(
+          '[PG Live Transition] Failed to auto-revoke event grants on startup',
+          err,
+        );
+      }
+    }
+  }
+
+  private getEnvDefaultMode(): PaymentMode {
+    return (process.env.PAYMENT_MODE || 'EVENT').toUpperCase() === 'LIVE'
+      ? 'LIVE'
+      : 'EVENT';
+  }
+
+  async getPaymentModeConfig(): Promise<PaymentModeConfig> {
+    try {
+      const row = await prisma.adminSiteSetting.findUnique({
+        where: { key: SETTING_PAYMENT_MODE },
+      });
+      if (row && row.value && typeof row.value === 'object') {
+        const val = row.value as Partial<PaymentModeConfig>;
+        const mode: PaymentMode = val.mode === 'LIVE' ? 'LIVE' : 'EVENT';
+        this.cachedMode = mode;
+        this.cachedModeAt = Date.now();
+        return {
+          mode,
+          updatedAt: val.updatedAt ?? row.updatedAt.toISOString(),
+          lastRevokeResult: val.lastRevokeResult ?? null,
+        };
+      }
+    } catch {
+      // Fallback to env default if table/DB unavailable
+    }
+
+    const fallback = this.getEnvDefaultMode();
+    this.cachedMode = fallback;
+    this.cachedModeAt = Date.now();
+    return {
+      mode: fallback,
+      updatedAt: null,
+      lastRevokeResult: null,
+    };
+  }
+
+  async setPaymentMode(mode: PaymentMode): Promise<PaymentModeConfig> {
+    const normalized: PaymentMode = mode === 'LIVE' ? 'LIVE' : 'EVENT';
+    let lastRevokeResult: RevokeEventPaymentsResult | null = null;
+
+    if (normalized === 'LIVE') {
+      lastRevokeResult = await this.revokeEventPayments();
+      this.logger.log(
+        `[Admin Toggle] Switched PAYMENT_MODE -> LIVE. Auto-revoked: ${JSON.stringify(lastRevokeResult)}`,
+      );
+    } else {
+      const existing = await this.getPaymentModeConfig();
+      lastRevokeResult = existing.lastRevokeResult;
+      this.logger.log('[Admin Toggle] Switched PAYMENT_MODE -> EVENT.');
+    }
+
+    const updatedAt = new Date().toISOString();
+    const payload: PaymentModeConfig = {
+      mode: normalized,
+      updatedAt,
+      lastRevokeResult,
+    };
+
+    await prisma.adminSiteSetting.upsert({
+      where: { key: SETTING_PAYMENT_MODE },
+      create: {
+        key: SETTING_PAYMENT_MODE,
+        value: payload as unknown as object,
+      },
+      update: {
+        value: payload as unknown as object,
+      },
+    });
+
+    this.cachedMode = normalized;
+    this.cachedModeAt = Date.now();
+
+    return payload;
+  }
+
+  /**
+   * 현재 결제 모드: DB(AdminSiteSetting) 우선, 미설정 시 환경변수(PAYMENT_MODE) 폴백
+   */
+  isEventMode(): boolean {
+    return this.cachedMode !== 'LIVE';
+  }
+
+  async isEventModeAsync(): Promise<boolean> {
+    if (
+      this.cachedModeAt > 0 &&
+      Date.now() - this.cachedModeAt < PaymentService.MODE_CACHE_TTL_MS
+    ) {
+      return this.cachedMode !== 'LIVE';
+    }
+    const config = await this.getPaymentModeConfig();
+    return config.mode !== 'LIVE';
+  }
+
+  isTestMode(): boolean {
+    return false;
+  }
 
   /**
    * 1. 결제 준비 단계 (Command: Request Payment)
@@ -56,9 +204,9 @@ export class PaymentService {
       },
     });
 
+    const isHonPurchase = amount in HON_PACK_AMOUNTS;
+
     if (subscription) {
-      const isHonPurchase =
-        amount === 1000 || amount === 3000 || amount === 5000;
       if (isHonPurchase) {
         throw new BadRequestException(
           '구독 중에는 HON 추가 결제가 불가능합니다.',
@@ -68,6 +216,30 @@ export class PaymentService {
       if (subscription.plan === 'YEARLY' && amount === 12000) {
         throw new BadRequestException(
           '연간 구독 중에는 월간 구독 결제가 불가능합니다.',
+        );
+      }
+    }
+
+    // 이벤트 체험 모드에서는 계정당 무료 HON 충전 상한 적용 (어뷰징 방지)
+    if ((await this.isEventModeAsync()) && isHonPurchase) {
+      const priorEventPayments = await prisma.paymentProjection.findMany({
+        where: {
+          userId,
+          status: 'PAID',
+          paymentKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX },
+        },
+        select: { amount: true },
+      });
+
+      const grantedSoFar = priorEventPayments.reduce(
+        (sum, p) => sum + (HON_PACK_AMOUNTS[p.amount] ?? 0),
+        0,
+      );
+      const requestedHon = HON_PACK_AMOUNTS[amount] ?? 0;
+
+      if (grantedSoFar + requestedHon > MAX_EVENT_FREE_HON_PER_USER) {
+        throw new BadRequestException(
+          `이벤트 기간 무료 체험 HON은 계정당 최대 ${MAX_EVENT_FREE_HON_PER_USER} HON까지 충전할 수 있습니다. (현재 이벤트 충전 누적: ${grantedSoFar} HON)`,
         );
       }
     }
@@ -91,6 +263,8 @@ export class PaymentService {
 
   /**
    * 2. 결제 승인 확인 단계 (Command: Confirm Payment)
+   * - 이벤트 모드: 외부 PG 호출 없이 실제 결제와 동일한 PREMIUM 권한/HON 지급 흐름 실행
+   * - 모든 이벤트 결제 키는 `event-free-` 접두사로 격리되어 정식 PG 전환 시 자동 회수 가능
    */
   async confirmPayment(
     orderId: string,
@@ -105,63 +279,50 @@ export class PaymentService {
       );
     }
 
-    // 기존 이벤트 재플레이를 통한 Aggregate 복원
+    if (projection.amount !== amount) {
+      throw new BadRequestException('결제 금액이 일치하지 않습니다.');
+    }
+
     const events = await this.paymentRepository.getEvents(projection.paymentId);
     const aggregate = PaymentAggregate.rebuild(events);
 
-    // 포트원 연동 API 호출 (정기 결제금액인 경우 빌링키 결제 승인 호출)
-    const isSubscription = amount === 12000 || amount === 100000;
-    const portoneResult = isSubscription
-      ? await this.portoneClient.payWithBillingKey(
-          projection.paymentId,
-          paymentKey, // 프론트엔드에서 전달된 빌링키
-          amount,
-          projection.orderName,
-        )
-      : await this.portoneClient.confirmPayment(paymentKey, orderId, amount);
+    const isEvent = await this.isEventModeAsync();
+    const normalizedKey = isEvent
+      ? paymentKey && paymentKey.startsWith(EVENT_PAYMENT_KEY_PREFIX)
+        ? paymentKey
+        : `${EVENT_PAYMENT_KEY_PREFIX}${randomUUID()}`
+      : paymentKey;
 
-    if (portoneResult.success) {
-      aggregate.approve(paymentKey, portoneResult.approvedAt || new Date());
-    } else {
-      aggregate.fail(portoneResult.failReason || 'Confirmation failed');
-    }
-
-    // 상태 변화를 저장 및 프로젝션에 반영
+    aggregate.approve(normalizedKey, new Date());
     await this.save(aggregate);
 
-    // 결제 승인 완료 시 금액별 크레딧(Hon) 충전 또는 정기 구독 권한 지급 처리
-    if (portoneResult.success && !this.portoneClient.isTestMode()) {
-      const userId = projection.userId;
-      const paymentId = projection.paymentId;
+    // 실제 결제 활성화 시와 완전히 동일한 HON 충전 및 구독 권한 지급
+    const userId = projection.userId;
+    const paymentId = projection.paymentId;
 
-      if (amount === 1000) {
-        await this.honService.chargeHon(paymentId, userId, 30);
-      } else if (amount === 3000) {
-        await this.honService.chargeHon(paymentId, userId, 100);
-      } else if (amount === 5000) {
-        await this.honService.chargeHon(paymentId, userId, 200);
-      } else if (amount === 12000) {
-        await this.honService.startSubscription(
-          paymentId,
-          userId,
-          'MONTHLY',
-          paymentKey,
-        );
-      } else if (amount === 100000) {
-        await this.honService.startSubscription(
-          paymentId,
-          userId,
-          'YEARLY',
-          paymentKey,
-        );
-      }
+    if (amount in HON_PACK_AMOUNTS) {
+      await this.honService.chargeHon(
+        paymentId,
+        userId,
+        HON_PACK_AMOUNTS[amount],
+      );
+    } else if (amount === 12000) {
+      await this.honService.startSubscription(
+        paymentId,
+        userId,
+        'MONTHLY',
+        normalizedKey,
+      );
+    } else if (amount === 100000) {
+      await this.honService.startSubscription(
+        paymentId,
+        userId,
+        'YEARLY',
+        normalizedKey,
+      );
     }
 
     return aggregate;
-  }
-
-  isTestMode(): boolean {
-    return this.portoneClient.isTestMode();
   }
 
   /**
@@ -180,31 +341,11 @@ export class PaymentService {
     }
 
     const aggregate = PaymentAggregate.rebuild(events);
-
-    // 외부 포트원 취소 API 호출 (구독 결제인 경우 DB paymentId(UUID)를, 일반 결제인 경우 orderId를 사용)
-    const projection = aggregate.toProjection();
-    const isSubscription =
-      projection.amount === 12000 ||
-      projection.amount === 100000 ||
-      projection.orderId.startsWith('renew-');
-    const portonePaymentId = isSubscription
-      ? projection.paymentId
-      : projection.orderId;
-
-    const portoneResult = await this.portoneClient.cancelPayment(
-      portonePaymentId,
-      reason,
-      amount,
+    this.logger.log(
+      `Cancelling payment ${paymentId} (reason: ${reason || 'N/A'}, amount: ${amount ?? 'full'})`,
     );
 
-    if (!portoneResult.success) {
-      throw new BadRequestException(
-        portoneResult.failReason || 'Cancellation failed',
-      );
-    }
-
-    aggregate.cancel(portoneResult.cancelledAt || new Date());
-
+    aggregate.cancel(new Date());
     await this.save(aggregate);
 
     return aggregate;
@@ -229,7 +370,6 @@ export class PaymentService {
     const aggregate = PaymentAggregate.rebuild(events);
 
     aggregate.fail(failReason);
-
     await this.save(aggregate);
 
     return aggregate;
@@ -247,6 +387,131 @@ export class PaymentService {
   }
 
   /**
+   * 5. 정식 PG 전환 / 이벤트 종료 시 이벤트 체험 지급분 멱등 일괄 회수
+   * - `billingKey`가 `event-free-`인 구독을 즉시 EXPIRED 처리
+   * - `paymentKey`가 `event-free-`인 PAID HON 결제를 집계해 `paidBalance`에서 0 하한 클램핑 차감 (`freeBalance` 보존)
+   * - 회수 완료된 PaymentProjection은 `CANCELLED` + `EVENT_GRANT_REVOKED`로 마킹해 중복 실행 방지
+   * - 영향받은 사용자에게 인앱 알림 자동 발송
+   */
+  async revokeEventPayments(): Promise<RevokeEventPaymentsResult> {
+    const now = new Date();
+
+    return prisma.$transaction(async (tx) => {
+      const eventSubscriptions = await tx.subscription.findMany({
+        where: {
+          billingKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX },
+          status: { in: ['ACTIVE', 'CANCELLED'] },
+        },
+      });
+
+      const eventPayments = await tx.paymentProjection.findMany({
+        where: {
+          paymentKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX },
+          status: 'PAID',
+        },
+      });
+
+      if (eventSubscriptions.length === 0 && eventPayments.length === 0) {
+        return {
+          revokedSubscriptions: 0,
+          revokedUsers: 0,
+          revokedHonTotal: 0,
+          revokedPayments: 0,
+        };
+      }
+
+      if (eventSubscriptions.length > 0) {
+        await tx.subscription.updateMany({
+          where: {
+            userId: { in: eventSubscriptions.map((s) => s.userId) },
+            billingKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX },
+          },
+          data: {
+            status: 'EXPIRED',
+            endsAt: now,
+          },
+        });
+      }
+
+      const honGrantByUser = new Map<string, number>();
+      for (const payment of eventPayments) {
+        const granted = HON_PACK_AMOUNTS[payment.amount] ?? 0;
+        if (granted > 0) {
+          honGrantByUser.set(
+            payment.userId,
+            (honGrantByUser.get(payment.userId) ?? 0) + granted,
+          );
+        }
+      }
+
+      let revokedHonTotal = 0;
+      const affectedUserIds = new Set<string>(
+        eventSubscriptions.map((s) => s.userId),
+      );
+
+      for (const [userId, grantedHon] of honGrantByUser.entries()) {
+        affectedUserIds.add(userId);
+        const hon = await tx.hon.findUnique({ where: { userId } });
+        if (!hon) continue;
+
+        const nextPaidBalance = Math.max(0, hon.paidBalance - grantedHon);
+        const actualDeducted = hon.paidBalance - nextPaidBalance;
+
+        if (actualDeducted > 0) {
+          revokedHonTotal += actualDeducted;
+          await tx.hon.update({
+            where: { userId },
+            data: { paidBalance: nextPaidBalance },
+          });
+
+          await tx.honEvent.create({
+            data: {
+              userId,
+              type: 'EVENT_GRANT_REVOKED',
+              amount: -actualDeducted,
+              freeAmount: 0,
+              paidAmount: -actualDeducted,
+              balance: hon.freeBalance + nextPaidBalance,
+              description: '이벤트 종료에 따른 무료 체험 HON 회수',
+            },
+          });
+        }
+      }
+
+      if (eventPayments.length > 0) {
+        await tx.paymentProjection.updateMany({
+          where: {
+            paymentId: { in: eventPayments.map((p) => p.paymentId) },
+          },
+          data: {
+            status: 'CANCELLED',
+            cancelledAt: now,
+            failReason: 'EVENT_GRANT_REVOKED',
+          },
+        });
+      }
+
+      if (affectedUserIds.size > 0) {
+        await tx.notification.createMany({
+          data: Array.from(affectedUserIds).map((userId) => ({
+            userId,
+            title: '무료 체험 이벤트 종료 안내',
+            content:
+              '정식 결제 서비스 전환 및 이벤트 종료에 따라, 이벤트 기간 중 지급된 체험 HON과 구독권이 회수되었습니다.',
+          })),
+        });
+      }
+
+      return {
+        revokedSubscriptions: eventSubscriptions.length,
+        revokedUsers: affectedUserIds.size,
+        revokedHonTotal,
+        revokedPayments: eventPayments.length,
+      };
+    });
+  }
+
+  /**
    * Aggregate 도메인 객체의 이벤트를 데이터베이스에 반영
    */
   private async save(aggregate: PaymentAggregate): Promise<void> {
@@ -256,11 +521,9 @@ export class PaymentService {
       await this.paymentRepository.saveEvent(event);
     }
 
-    // 리드 모델 업데이트
     const projection = aggregate.toProjection();
     await this.paymentRepository.saveProjection(projection);
 
-    // 저장 성공 후 Aggregate 내부 큐 비우기
     aggregate.clearUncommittedEvents();
   }
 }

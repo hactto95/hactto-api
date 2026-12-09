@@ -31,6 +31,10 @@ import { GetLatestBestPredictionQuery } from '../application/queries/get-latest-
 import { GetUpcomingPredictionCountsQuery } from '../application/queries/get-upcoming-prediction-counts.query';
 import { GetAlgorithmReliabilityHistoryQuery } from '../application/queries/get-algorithm-reliability-history.query';
 import { GetEpisodeBestPredictionQuery } from '../application/queries/get-episode-best-prediction.query';
+import {
+  WeatherPatternsResponse,
+  WeatherPatternService,
+} from '../application/services/weather-pattern.service';
 
 @ApiTags('- Analysis')
 @Controller('Analysis')
@@ -40,7 +44,17 @@ export class AnalysisController {
   constructor(
     private readonly commandBus: CommandBus,
     private readonly queryBus: QueryBus,
+    private readonly weatherPatternService: WeatherPatternService,
   ) {}
+
+  @ApiOperation({
+    summary: 'Get draw-day weather & season lottery number pattern insights',
+  })
+  @ResponseMessage('success.read')
+  @Get('weather-patterns')
+  async getWeatherPatterns(): Promise<WeatherPatternsResponse> {
+    return this.weatherPatternService.getWeatherPatterns();
+  }
 
   @ApiOperation({
     summary: 'Analyze the reliability of the algorithm (STANDARD + PREMIUM)',
