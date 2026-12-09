@@ -1,0 +1,18 @@
+model AdminSiteSetting {
+  key       String   @id @db.VarChar(64)
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("admin_site_setting")
+}
+
+model BlockedIp {
+  id        Int       @id @default(autoincrement())
+  ip        String    @unique @db.VarChar(64)
+  reason    String?   @db.VarChar(255)
+  expiresAt DateTime? @map("expires_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("blocked_ip")
+}

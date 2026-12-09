@@ -72,4 +72,12 @@ export class AppGateway
       client.emit(event, data);
     }
   }
+
+  getConnectionStats(): { authenticatedCount: number; totalCount: number } {
+    const authenticatedCount = this.connectedClients.size;
+    const totalCount =
+      (this.server as unknown as { engine?: { clientsCount?: number } })?.engine
+        ?.clientsCount ?? authenticatedCount;
+    return { authenticatedCount, totalCount };
+  }
 }
