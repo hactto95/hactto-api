@@ -52,6 +52,19 @@ import { HonService } from '../../user/application/hon.service';
 import { RedisService } from '../../../helpers/redis/application/redis.service';
 import { BadWordsService } from '../../user/application/bad-words.service';
 import { AppGateway } from '../../../app.gateway';
+import { AdminOverviewService } from '../application/admin-overview.service';
+import { AdminUsersService } from '../application/admin-users.service';
+import {
+  AdminTrafficService,
+  TrafficRange,
+} from '../application/admin-traffic.service';
+import { AdminSystemHealthService } from '../application/admin-system-health.service';
+import { AdminSiteControlService } from '../application/admin-site-control.service';
+import {
+  CreateBlockedIpDto,
+  UpdateMaintenanceDto,
+  UpdateRateLimitDto,
+} from './dtos/requests/site-control.dto';
 
 @ApiTags('- Admin Manager')
 @Admin()
@@ -64,6 +77,11 @@ export class ManagerController {
     private readonly redisService: RedisService,
     private readonly badWordsService: BadWordsService,
     private readonly appGateway: AppGateway,
+    private readonly adminOverviewService: AdminOverviewService,
+    private readonly adminUsersService: AdminUsersService,
+    private readonly adminTrafficService: AdminTrafficService,
+    private readonly adminSystemHealthService: AdminSystemHealthService,
+    private readonly adminSiteControlService: AdminSiteControlService,
     @Optional() private readonly commandBus?: CommandBus,
     @Optional() private readonly slackNotifierService?: SlackNotifierService,
   ) {}
@@ -442,49 +460,47 @@ export class ManagerController {
 
   // Merged User Admin endpoints
   @ApiOperation({ summary: 'Get all users with pagination' })
+  @ApiOperation({ summary: 'Get admin dashboard overview KPIs and trends' })
+  @Get('overview')
+  async getDashboardOverview() {
+    const data = await this.adminOverviewService.getOverview();
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Get paginated users list with usage stats' })
   @Get('users')
   async getAllUsers(
     @Query('page') pageStr: string = '1',
-    @Query('limit') limitStr: string = '100',
+    @Query('limit') limitStr: string = '20',
+    @Query('search') search?: string,
+    @Query('status') status?: 'ALL' | 'ACTIVE' | 'BLOCKED' | 'DELETED',
+    @Query('subscription') subscription?: 'ALL' | 'ACTIVE' | 'NONE',
+    @Query('provider') provider?: string,
+    @Query('sortBy') sortBy?: 'createdAt' | 'updatedAt' | 'hon' | 'predictions',
+    @Query('order') order?: 'asc' | 'desc',
   ) {
-    const page = parseInt(pageStr, 10) || 1;
-    const limit = parseInt(limitStr, 10) || 100;
-    const skip = (page - 1) * limit;
-
-    const [users, total] = await Promise.all([
-      prisma.user.findMany({
-        skip,
-        take: limit,
-        include: {
-          hon: true,
-          subscription: true,
-        },
-      }),
-      prisma.user.count(),
-    ]);
-
-    const enrichedUsers = await Promise.all(
-      users.map(async (v) => {
-        const activeBlock = await prisma.block.findFirst({
-          where: {
-            userId: v.id,
-            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-          },
-        });
-        return {
-          ...v,
-          isBlocked: !!activeBlock,
-          honCount: (v.hon?.freeBalance ?? 0) + (v.hon?.paidBalance ?? 0),
-          subscriptionEndsAt: v.subscription?.endsAt ?? null,
-        };
-      }),
-    );
-
+    const result = await this.adminUsersService.listUsers({
+      page: parseInt(pageStr, 10) || 1,
+      limit: parseInt(limitStr, 10) || 20,
+      search,
+      status,
+      subscription,
+      provider,
+      sortBy,
+      order,
+    });
     return {
       success: true,
-      data: enrichedUsers,
-      meta: { total, page, limit },
+      data: result.data,
+      meta: result.meta,
     };
+  }
+
+  @ApiOperation({ summary: 'Get full 4-pillar usage summary for a user' })
+  @Get('users/:id/summary')
+  async getUserSummary(@Param('id') id: string) {
+    const data = await this.adminUsersService.getUserSummary(id);
+    return { success: true, data };
   }
   @ApiOperation({ summary: 'Get user details for admin' })
   @Get('users/:id')
@@ -1089,5 +1105,85 @@ export class ManagerController {
       success: true,
       data: post,
     };
+  }
+
+  // ==================== Traffic, System Health & Site Control ====================
+
+  @ApiOperation({
+    summary: 'Get real-time API traffic & server resource metrics',
+  })
+  @Get('traffic/metrics')
+  async getTrafficMetrics(@Query('range') range?: string) {
+    const validRange: TrafficRange =
+      range === '24h' || range === '6h' || range === '1h' ? range : '1h';
+    const data = await this.adminTrafficService.getMetrics(validRange);
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Get infrastructure health (DB, Redis, Socket)' })
+  @Get('system/health')
+  async getSystemHealth() {
+    const data = await this.adminSystemHealthService.getHealth();
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Get registered cron schedulers status' })
+  @Get('system/schedulers')
+  async getSystemSchedulers() {
+    const data = await this.adminSystemHealthService.getSchedulers();
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Get maintenance mode configuration' })
+  @Get('site-control/maintenance')
+  async getMaintenanceConfig() {
+    const data = await this.adminSiteControlService.getMaintenance();
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Update maintenance mode configuration' })
+  @Put('site-control/maintenance')
+  async updateMaintenanceConfig(@Body() body: UpdateMaintenanceDto) {
+    const data = await this.adminSiteControlService.updateMaintenance(body);
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Get dynamic rate limit configuration' })
+  @Get('site-control/rate-limit')
+  async getRateLimitConfig() {
+    const data = await this.adminSiteControlService.getRateLimit();
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Update dynamic rate limit configuration' })
+  @Put('site-control/rate-limit')
+  async updateRateLimitConfig(@Body() body: UpdateRateLimitDto) {
+    const data = await this.adminSiteControlService.updateRateLimit(body);
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'List dynamically blocked IPs' })
+  @Get('site-control/blocked-ips')
+  async listBlockedIps() {
+    const data = await this.adminSiteControlService.listBlockedIps();
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Block an IP address' })
+  @Post('site-control/blocked-ips')
+  async blockIp(@Body() body: CreateBlockedIpDto) {
+    const data = await this.adminSiteControlService.blockIp(body);
+    return { success: true, data };
+  }
+
+  @ApiOperation({ summary: 'Unblock an IP address' })
+  @Delete('site-control/blocked-ips/:id')
+  async unblockIp(@Param('id') id: string) {
+    const numId = parseInt(id, 10);
+    if (isNaN(numId)) {
+      throw new BadRequestException('올바르지 않은 ID 형식입니다.');
+    }
+    await this.adminSiteControlService.unblockIp(numId);
+    return { success: true };
   }
 }

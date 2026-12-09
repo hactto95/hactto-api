@@ -46,6 +46,7 @@ export class TaskService {
   ) {}
 
   @Cron(HacttoCronExpression.SATURDAY_AT_9PM, {
+    name: '추첨·분석 시간 사이트 잠금 (토 21:00)',
     timeZone: 'Asia/Seoul',
   })
   async lockSiteForAnalysis() {
@@ -70,6 +71,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.SATURDAY_AT_9PM, {
+    name: '당첨번호 자동 수집 1차 (토 21:00)',
     timeZone: 'Asia/Seoul',
   })
   async fetchRecentWinningNumbers() {
@@ -82,6 +84,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.SATURDAY_AT_10PM, {
+    name: '당첨번호 지연 재수집 2차 (토 22:00)',
     timeZone: 'Asia/Seoul',
   })
   async retryDelayedWinningNumbers() {
@@ -248,6 +251,7 @@ export class TaskService {
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, {
+    name: '정기 구독 자동 갱신 (매일 00:00)',
     timeZone: 'Asia/Seoul',
   })
   async renewSubscriptions() {
@@ -398,6 +402,7 @@ export class TaskService {
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, {
+    name: '관리자 HON·구독권 이벤트 처리 (매일 00:00)',
     timeZone: 'Asia/Seoul',
   })
   async processAdminHonEvents() {
@@ -484,6 +489,56 @@ export class TaskService {
           this.logger.log(
             `Added ${event.amount} HON to ${allHons.length} users.`,
           );
+        } else if (event.type === 'SUBSCRIPTION') {
+          const activeUsers = await prisma.user.findMany({
+            where: { deletedAt: null },
+            select: {
+              id: true,
+              subscription: {
+                select: {
+                  userId: true,
+                  endsAt: true,
+                  status: true,
+                },
+              },
+            },
+          });
+
+          if (activeUsers.length === 0) continue;
+
+          const addMs = event.amount * 24 * 60 * 60 * 1000;
+          await Promise.all(
+            activeUsers.map((u) => {
+              const baseTime =
+                u.subscription &&
+                u.subscription.status === 'ACTIVE' &&
+                new Date(u.subscription.endsAt) > now
+                  ? new Date(u.subscription.endsAt).getTime()
+                  : now.getTime();
+              const nextEndsAt = new Date(baseTime + addMs);
+
+              return prisma.subscription.upsert({
+                where: { userId: u.id },
+                update: {
+                  status: 'ACTIVE',
+                  endsAt: nextEndsAt,
+                  nextPaymentAt: nextEndsAt,
+                },
+                create: {
+                  userId: u.id,
+                  plan: 'EVENT',
+                  status: 'ACTIVE',
+                  billingKey: 'EVENT_PROVISION',
+                  startsAt: now,
+                  endsAt: nextEndsAt,
+                  nextPaymentAt: nextEndsAt,
+                },
+              });
+            }),
+          );
+          this.logger.log(
+            `Granted/extended ${event.amount}-day subscription to ${activeUsers.length} users.`,
+          );
         }
       }
     } catch (error) {
@@ -493,6 +548,7 @@ export class TaskService {
     }
   }
   @Cron(CronExpression.EVERY_DAY_AT_3AM, {
+    name: '미사용 로컬 첨부 이미지 정리 (매일 03:00)',
     timeZone: 'Asia/Seoul',
   })
   async cleanupOrphanedLocalImages() {
@@ -578,6 +634,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.SATURDAY_AT_2PM, {
+    name: 'AI 주간 브리핑 게시글 발행 (토 14:00)',
     timeZone: 'Asia/Seoul',
   })
   async publishWeeklyAiBriefing() {
@@ -599,6 +656,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.SUNDAY_AT_2PM, {
+    name: 'AI 퀀트 심층 분석 게시글 발행 (일 14:00)',
     timeZone: 'Asia/Seoul',
   })
   async publishSundayAiQuantAnalysis() {
@@ -622,6 +680,7 @@ export class TaskService {
   // ── 07:00 출근길 슬롯 (전날 14:00 KST 사전 생성 → 검수 후 다음 날 07:00 예약 업로드) ──
 
   @Cron(HacttoCronExpression.SUNDAY_AT_2PM, {
+    name: '숏츠 생성: 월 07:00 국내로또 퀴즈 (일 14:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateMondayTriviaShorts() {
@@ -643,6 +702,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.MONDAY_AT_2PM, {
+    name: '숏츠 생성: 화 07:00 수학 퀴즈 (월 14:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateTuesdayTriviaShorts() {
@@ -664,6 +724,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.TUESDAY_AT_2PM, {
+    name: '숏츠 생성: 수 07:00 해외로또 퀴즈 (화 14:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateWednesdayTriviaShorts() {
@@ -685,6 +746,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.WEDNESDAY_AT_2PM, {
+    name: '숏츠 생성: 목 07:00 과학 퀴즈 (수 14:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateThursdayTriviaShorts() {
@@ -706,6 +768,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.THURSDAY_AT_2PM, {
+    name: '숏츠 생성: 금 07:00 AI 5조합 추천 (목 14:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateFridayRecommendShorts() {
@@ -732,6 +795,7 @@ export class TaskService {
   // ── 18:00 퇴근길 슬롯 (당일 09:00 KST 생성 → 검수 후 당일 18:00 예약 업로드) ──
 
   @Cron(HacttoCronExpression.MONDAY_AT_9AM, {
+    name: '숏츠 생성: 월 18:00 주간 번호 시그널 (월 09:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateMondayEveningTrendShorts() {
@@ -761,6 +825,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.TUESDAY_AT_9AM, {
+    name: '숏츠 생성: 화 18:00 극한 조합 백테스트 (화 09:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateTuesdayEveningBacktestShorts() {
@@ -790,6 +855,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.WEDNESDAY_AT_9AM, {
+    name: '숏츠 생성: 수 18:00 속설 O/X 팩트체크 (수 09:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateWednesdayEveningFactcheckShorts() {
@@ -819,6 +885,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.THURSDAY_AT_9AM, {
+    name: '숏츠 생성: 목 18:00 AI 알고리즘 예고 (목 09:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateThursdayEveningSignalShorts() {
@@ -848,6 +915,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.FRIDAY_AT_9AM, {
+    name: '숏츠 생성: 금 18:00 게임 E PREMIUM 해부 (금 09:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateFridayPremiumAnalysisShorts() {
@@ -877,6 +945,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.SATURDAY_AT_9_30AM, {
+    name: '숏츠 생성: 토 12:00 날씨 비교 & AI 원픽 (토 09:30)',
     timeZone: 'Asia/Seoul',
   })
   async generateSaturdayWeatherShorts() {
@@ -894,6 +963,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.SUNDAY_AT_9_30AM, {
+    name: '숏츠 생성: 일 12:00 추천 적중 복기 (일 09:30)',
     timeZone: 'Asia/Seoul',
   })
   async generateSundayReviewShorts() {
@@ -911,6 +981,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.SUNDAY_AT_3PM, {
+    name: '숏츠 생성: 일 20:00 1등 번호 PREMIUM 역해부 (일 15:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateSundayWinningPremiumShorts() {
@@ -941,6 +1012,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.SUNDAY_AT_1PM, {
+    name: '최신 회차 추첨일 기상청 날씨 동기화 (일 13:00)',
     timeZone: 'Asia/Seoul',
   })
   async syncLatestEpisodeWeather() {
@@ -974,6 +1046,7 @@ export class TaskService {
   }
 
   @Cron(CronExpression.EVERY_HOUR, {
+    name: '예약 YouTube 숏츠 자동 업로드 디스패치 (매시 정각)',
     timeZone: 'Asia/Seoul',
   })
   async dispatchScheduledYoutubeShorts() {

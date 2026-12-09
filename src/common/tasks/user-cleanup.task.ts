@@ -7,7 +7,10 @@ export class UserCleanupTask {
   private readonly logger = new Logger(UserCleanupTask.name);
 
   // Run every day at 3:00 AM
-  @Cron('0 3 * * *')
+  @Cron('0 3 * * *', {
+    name: '장기 탈퇴 회원 데이터 영구 정리 (매일 03:00)',
+    timeZone: 'Asia/Seoul',
+  })
   async handleCron() {
     this.logger.log('Starting user cleanup cron job...');
     try {
