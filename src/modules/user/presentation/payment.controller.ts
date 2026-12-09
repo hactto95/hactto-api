@@ -32,6 +32,12 @@ export class PaymentController {
     private readonly requestParser: RequestParser,
   ) {}
 
+  @Get('mode')
+  async getMode(): Promise<{ mode: 'EVENT' | 'LIVE' }> {
+    const config = await this.paymentService.getPaymentModeConfig();
+    return { mode: config.mode };
+  }
+
   @Get(':id')
   async get(@Param('id') id: string): Promise<PaymentResponseDto> {
     const aggregate = await this.paymentService.getPayment(id);

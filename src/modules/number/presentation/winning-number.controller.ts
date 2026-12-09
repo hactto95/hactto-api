@@ -25,6 +25,10 @@ import { GetLotteryBallStatusQuery } from '../application/queries/get-lottery-ba
 import { GetAllLotteryBallStatusesQuery } from '../application/queries/get-all-lottery-ball-statuses.query';
 import { LotteryBallStatus } from '../domain/aggregates/lottery-ball-status.entity';
 import { LotteryBallStatusShowResponseDto } from './dtos/responses/lottery-ball-status-show-response.dto';
+import {
+  WinningShopRankingResponse,
+  WinningShopRankingService,
+} from '../application/services/winning-shop-ranking.service';
 
 @ApiTags('- Winning Number')
 @Controller('winning-numbers')
@@ -32,6 +36,7 @@ export class WinningNumberController {
   constructor(
     private readonly commandBus: CommandBus,
     private readonly queryBus: QueryBus,
+    private readonly winningShopRankingService: WinningShopRankingService,
   ) {}
 
   @ApiOperation({
@@ -99,6 +104,36 @@ export class WinningNumberController {
   }
 
   @ApiOperation({
+    summary: 'Get cumulative top winning shops ranking with filters',
+  })
+  @ResponseMessage('success.read')
+  @Get('shops/ranking')
+  async getShopsRanking(
+    @Query('region') region?: string,
+    @Query('rank') rank?: string,
+    @Query('purchaseType') purchaseType?: string,
+    @Query('q') q?: string,
+    @Query('limit') limit?: string,
+  ): Promise<WinningShopRankingResponse> {
+    const parsedRank = rank === '1' || rank === '2' ? rank : 'ALL';
+    const parsedType =
+      purchaseType === '자동' ||
+      purchaseType === '수동' ||
+      purchaseType === '반자동'
+        ? purchaseType
+        : 'ALL';
+    const parsedLimit = limit ? parseInt(limit, 10) : 30;
+
+    return this.winningShopRankingService.getRanking({
+      region: region || 'ALL',
+      rank: parsedRank,
+      purchaseType: parsedType,
+      q,
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : 30,
+    });
+  }
+
+  @ApiOperation({
     summary: 'Get the winning number by episode',
   })
   @ApiParam({ name: 'episode', required: true, description: '회차 번호' })
@@ -159,5 +194,6 @@ export class WinningNumberController {
   async fetchShops(): Promise<void> {
     const command = new FetchWinningShopsCommand();
     await this.commandBus.execute(command);
+    await this.winningShopRankingService.invalidateCache();
   }
 }

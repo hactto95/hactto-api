@@ -26,6 +26,7 @@ import { UserModule } from '../user/user.module';
 import { AuthModule } from '../auth/auth.module';
 import { PremiumAccessPolicy } from './application/services/premium-access.policy';
 import { PremiumSlipAnalysisService } from './application/services/premium-slip-analysis.service';
+import { WeatherPatternService } from './application/services/weather-pattern.service';
 import { PremiumSlipAnalysisController } from './presentation/premium-slip-analysis.controller';
 
 @Module({
@@ -40,6 +41,7 @@ import { PremiumSlipAnalysisController } from './presentation/premium-slip-analy
   providers: [
     PremiumAccessPolicy,
     PremiumSlipAnalysisService,
+    WeatherPatternService,
     {
       provide: PREDICTION_REPOSITORY_TOKEN,
       useClass: InfraPredictionRepository,
