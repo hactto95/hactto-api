@@ -7,6 +7,11 @@ import { BadWordsService } from '../../src/modules/user/application/bad-words.se
 import { AppGateway } from '../../src/app.gateway';
 import { NotFoundException } from '@nestjs/common';
 import { RequestParser } from '../../src/common/utils/request-parser';
+import { AdminOverviewService } from '../../src/modules/manager/application/admin-overview.service';
+import { AdminUsersService } from '../../src/modules/manager/application/admin-users.service';
+import { AdminTrafficService } from '../../src/modules/manager/application/admin-traffic.service';
+import { AdminSystemHealthService } from '../../src/modules/manager/application/admin-system-health.service';
+import { AdminSiteControlService } from '../../src/modules/manager/application/admin-site-control.service';
 
 // Mock prisma
 jest.mock('../../src/libs/prisma', () => ({
@@ -79,6 +84,43 @@ describe('ManagerController', () => {
             server: { emit: jest.fn() },
             broadcastNotification: jest.fn(),
             sendNotificationToUser: jest.fn(),
+            getConnectionStats: jest
+              .fn()
+              .mockReturnValue({ authenticatedCount: 0, totalCount: 0 }),
+          },
+        },
+        {
+          provide: AdminOverviewService,
+          useValue: { getOverview: jest.fn().mockResolvedValue({}) },
+        },
+        {
+          provide: AdminUsersService,
+          useValue: {
+            listUsers: jest.fn().mockResolvedValue({ data: [], meta: {} }),
+            getUserSummary: jest.fn().mockResolvedValue({}),
+          },
+        },
+        {
+          provide: AdminTrafficService,
+          useValue: { getMetrics: jest.fn().mockResolvedValue({}) },
+        },
+        {
+          provide: AdminSystemHealthService,
+          useValue: {
+            getHealth: jest.fn().mockResolvedValue({}),
+            getSchedulers: jest.fn().mockResolvedValue({ total: 0, jobs: [] }),
+          },
+        },
+        {
+          provide: AdminSiteControlService,
+          useValue: {
+            getMaintenance: jest.fn().mockResolvedValue({ enabled: false }),
+            updateMaintenance: jest.fn().mockResolvedValue({ enabled: false }),
+            getRateLimit: jest.fn().mockResolvedValue({ enabled: false }),
+            updateRateLimit: jest.fn().mockResolvedValue({ enabled: false }),
+            listBlockedIps: jest.fn().mockResolvedValue([]),
+            blockIp: jest.fn().mockResolvedValue({}),
+            unblockIp: jest.fn().mockResolvedValue(undefined),
           },
         },
         {

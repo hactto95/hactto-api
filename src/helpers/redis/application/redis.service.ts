@@ -61,6 +61,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     this.redisClient.disconnect();
   }
 
+  getClient(): Redis {
+    return this.redisClient;
+  }
+
   static async resolveAdminActorLabel(meta?: {
     userId?: string;
     userAgent?: string;
