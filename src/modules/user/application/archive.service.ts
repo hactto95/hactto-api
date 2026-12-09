@@ -49,6 +49,7 @@ export interface ArchiveItemSummaryDto {
     tier: string;
   } | null;
   isPremium: boolean;
+  isScanned?: boolean;
   matchResult: ArchiveMatchResult | null;
   folderIds: number[];
   createdAt: string;
@@ -309,6 +310,7 @@ export class ArchiveService {
           alias: pp.alias ?? null,
           algorithm: null,
           isPremium: Boolean(pp.personalAnalysis?.isPremium),
+          isScanned: pp.personalAnalysis === null,
           matchResult: computeMatchResult(numbers, pp.winningNumber),
           folderIds: pp.folderItems.map((fi) => fi.folderId),
           createdAt: pp.createdAt.toISOString(),
@@ -853,5 +855,249 @@ export class ArchiveService {
       this.invalidateCache(userId),
       this.redisService.del(`user:${userId}:personal-predictions:history`),
     ]);
+  }
+
+  /**
+   * QR 용지 스캔 번호를 분석(HON 소모) 없이 보관함에 무료로 직접 저장
+   */
+  async importScannedGames(
+    userId: string,
+    episode: number | null,
+    games: number[][],
+    folderId?: number | null,
+  ): Promise<{
+    savedCount: number;
+    skippedDuplicates: number;
+    episode: number;
+  }> {
+    if (!Array.isArray(games) || games.length === 0) {
+      throw new BadRequestException('저장할 로또 번호 게임이 없습니다.');
+    }
+
+    const normalizedGames = games.slice(0, 5).map((g) => {
+      const unique = Array.from(
+        new Set(
+          (Array.isArray(g) ? g : []).filter(
+            (n) => Number.isInteger(n) && n >= 1 && n <= 45,
+          ),
+        ),
+      ).sort((a, b) => a - b);
+      if (unique.length !== 6) {
+        throw new BadRequestException(
+          '각 게임은 1~45 사이의 서로 다른 6개 번호여야 합니다.',
+        );
+      }
+      return unique;
+    });
+
+    // FK(WinningNumber.episode) 안전 해석: 스캔 회차가 DB에 있으면 그대로 사용, 없으면 최신 회차 사용
+    let targetEpisode: number | null = null;
+    if (episode && Number.isInteger(episode) && episode > 0) {
+      const found = await prisma.winningNumber.findUnique({
+        where: { episode },
+        select: { episode: true },
+      });
+      if (found) {
+        targetEpisode = found.episode;
+      }
+    }
+
+    if (!targetEpisode) {
+      const latest = await prisma.winningNumber.findFirst({
+        orderBy: { episode: 'desc' },
+        select: { episode: true },
+      });
+      if (!latest) {
+        throw new BadRequestException('기준 회차 정보를 찾을 수 없습니다.');
+      }
+      targetEpisode = latest.episode;
+    }
+
+    // 선택 폴더가 있다면 본인 소유 폴더인지 검증
+    let validFolderId: number | null = null;
+    if (folderId && Number.isInteger(folderId)) {
+      const folder = await prisma.archiveFolder.findFirst({
+        where: { id: folderId, userId },
+        select: { id: true },
+      });
+      if (folder) validFolderId = folder.id;
+    }
+
+    // 동일 회차·동일 6개 번호 중복 스캔 방지
+    const existingPredictions = await prisma.personalPrediction.findMany({
+      where: { userId, episode: targetEpisode },
+      select: {
+        pp1WnNo: true,
+        pp2WnNo: true,
+        pp3WnNo: true,
+        pp4WnNo: true,
+        pp5WnNo: true,
+        pp6WnNo: true,
+      },
+    });
+
+    const existingKeys = new Set(
+      existingPredictions.map((p) =>
+        [p.pp1WnNo, p.pp2WnNo, p.pp3WnNo, p.pp4WnNo, p.pp5WnNo, p.pp6WnNo]
+          .sort((a, b) => a - b)
+          .join(','),
+      ),
+    );
+
+    let savedCount = 0;
+    let skippedDuplicates = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (let i = 0; i < normalizedGames.length; i++) {
+        const nums = normalizedGames[i];
+        const key = nums.join(',');
+        if (existingKeys.has(key)) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        existingKeys.add(key);
+
+        const created = await tx.personalPrediction.create({
+          data: {
+            userId,
+            episode: targetEpisode,
+            alias: `제 ${targetEpisode}회 QR 스캔 (${String.fromCharCode(65 + i)})`,
+            pp1WnNo: nums[0],
+            pp2WnNo: nums[1],
+            pp3WnNo: nums[2],
+            pp4WnNo: nums[3],
+            pp5WnNo: nums[4],
+            pp6WnNo: nums[5],
+          },
+          select: { id: true },
+        });
+
+        if (validFolderId) {
+          await tx.archiveFolderItem.create({
+            data: {
+              folderId: validFolderId,
+              userId,
+              itemType: 'PERSONAL',
+              personalPredictionId: created.id,
+            },
+          });
+        }
+
+        savedCount += 1;
+      }
+    });
+
+    await Promise.all([
+      this.invalidateCache(userId),
+      this.redisService.del(`user:${userId}:personal-predictions:history`),
+    ]);
+
+    return {
+      savedCount,
+      skippedDuplicates,
+      episode: targetEpisode,
+    };
+  }
+
+  /**
+   * 보관함 긍정 프레이밍 성과 요약 (자동 채점 결과 · 누적 당첨 횟수/추정 당첨금 · 최고 등수 · 최신 추첨 회차 결과)
+   */
+  async getArchiveSummary(userId: string) {
+    const archive = await this.getArchive(userId);
+    const items = archive.items;
+
+    const PRIZE_ESTIMATE_BY_RANK: Record<number, number> = {
+      1: 2_000_000_000,
+      2: 50_000_000,
+      3: 1_500_000,
+      4: 50_000,
+      5: 5_000,
+    };
+
+    let generatedCount = 0;
+    let analyzedCount = 0;
+    let scannedCount = 0;
+    let drawnGamesCount = 0;
+    let pendingGamesCount = 0;
+    let totalWins = 0;
+    let bestRank: number | null = null;
+    let estimatedPrizeTotal = 0;
+    const rankCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+
+    let latestDrawnEpisode = 0;
+
+    for (const item of items) {
+      if (item.itemType === 'ALGORITHM') generatedCount += 1;
+      else if (item.isScanned) scannedCount += 1;
+      else analyzedCount += 1;
+
+      if (!item.matchResult) {
+        pendingGamesCount += 1;
+        continue;
+      }
+
+      drawnGamesCount += 1;
+      if (item.episode > latestDrawnEpisode) {
+        latestDrawnEpisode = item.episode;
+      }
+
+      const rank = item.matchResult.rank;
+      if (rank >= 1 && rank <= 5) {
+        totalWins += 1;
+        rankCounts[rank] = (rankCounts[rank] || 0) + 1;
+        estimatedPrizeTotal += PRIZE_ESTIMATE_BY_RANK[rank] ?? 0;
+        if (bestRank === null || rank < bestRank) {
+          bestRank = rank;
+        }
+      }
+    }
+
+    let latestDrawnSummary: {
+      episode: number;
+      gameCount: number;
+      winCount: number;
+      bestRank: number | null;
+      estimatedPrize: number;
+    } | null = null;
+
+    if (latestDrawnEpisode > 0) {
+      const latestItems = items.filter(
+        (i) => i.episode === latestDrawnEpisode && i.matchResult !== null,
+      );
+      let latestWins = 0;
+      let latestBestRank: number | null = null;
+      let latestPrize = 0;
+      for (const it of latestItems) {
+        const r = it.matchResult?.rank ?? 0;
+        if (r >= 1 && r <= 5) {
+          latestWins += 1;
+          latestPrize += PRIZE_ESTIMATE_BY_RANK[r] ?? 0;
+          if (latestBestRank === null || r < latestBestRank) {
+            latestBestRank = r;
+          }
+        }
+      }
+      latestDrawnSummary = {
+        episode: latestDrawnEpisode,
+        gameCount: latestItems.length,
+        winCount: latestWins,
+        bestRank: latestBestRank,
+        estimatedPrize: latestPrize,
+      };
+    }
+
+    return {
+      totalGames: items.length,
+      generatedCount,
+      analyzedCount,
+      scannedCount,
+      drawnGamesCount,
+      pendingGamesCount,
+      totalWins,
+      bestRank,
+      rankCounts,
+      estimatedPrizeTotal,
+      latestDrawnSummary,
+    };
   }
 }

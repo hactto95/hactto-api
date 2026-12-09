@@ -49,6 +49,10 @@ import {
   USER_REPOSITORY_TOKEN,
 } from '../../user/domain/ports/user.port';
 import { HonService } from '../../user/application/hon.service';
+import {
+  EVENT_PAYMENT_KEY_PREFIX,
+  PaymentService,
+} from '../../user/application/payment.service';
 import { RedisService } from '../../../helpers/redis/application/redis.service';
 import { BadWordsService } from '../../user/application/bad-words.service';
 import { AppGateway } from '../../../app.gateway';
@@ -74,6 +78,7 @@ export class ManagerController {
     @Inject(USER_REPOSITORY_TOKEN)
     private readonly userRepository: IUserRepository,
     private readonly honService: HonService,
+    private readonly paymentService: PaymentService,
     private readonly redisService: RedisService,
     private readonly badWordsService: BadWordsService,
     private readonly appGateway: AppGateway,
@@ -111,9 +116,13 @@ export class ManagerController {
     const enrichedInquiries = await Promise.all(
       inquiries.map(async (inq) => {
         if (inq.type === 'REFUND') {
-          // Find all successful payments
+          // Find all successful real payments (exclude event-free trial grants)
           const payments = await prisma.paymentProjection.findMany({
-            where: { userId: inq.userId, status: 'PAID' },
+            where: {
+              userId: inq.userId,
+              status: 'PAID',
+              NOT: { paymentKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX } },
+            },
             orderBy: { createdAt: 'desc' },
           });
 
@@ -257,7 +266,11 @@ export class ManagerController {
     }
 
     const payments = await prisma.paymentProjection.findMany({
-      where: { userId: inquiry.userId, status: 'PAID' },
+      where: {
+        userId: inquiry.userId,
+        status: 'PAID',
+        NOT: { paymentKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX } },
+      },
       orderBy: { createdAt: 'desc' },
     });
 
@@ -1185,5 +1198,40 @@ export class ManagerController {
     }
     await this.adminSiteControlService.unblockIp(numId);
     return { success: true };
+  }
+
+  @ApiOperation({
+    summary: 'Get current PAYMENT_MODE (EVENT vs LIVE) configuration',
+  })
+  @Get('site-control/payment-mode')
+  async getPaymentModeConfig() {
+    const data = await this.paymentService.getPaymentModeConfig();
+    return { success: true, data };
+  }
+
+  @ApiOperation({
+    summary:
+      'Toggle PAYMENT_MODE (EVENT <-> LIVE). Switching to LIVE automatically revokes event-free grants.',
+  })
+  @Put('site-control/payment-mode')
+  async updatePaymentModeConfig(@Body() body: { mode?: string }) {
+    const mode = body?.mode?.toUpperCase();
+    if (mode !== 'EVENT' && mode !== 'LIVE') {
+      throw new BadRequestException(
+        'mode는 EVENT 또는 LIVE 중 하나여야 합니다.',
+      );
+    }
+    const data = await this.paymentService.setPaymentMode(mode);
+    return { success: true, data };
+  }
+
+  @ApiOperation({
+    summary:
+      'Revoke all event-free trial HON and subscriptions (idempotent PG launch hook)',
+  })
+  @Post('payments/revoke-event-grants')
+  async revokeEventGrants() {
+    const data = await this.paymentService.revokeEventPayments();
+    return { success: true, data };
   }
 }

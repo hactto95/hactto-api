@@ -7,6 +7,7 @@ import { InfraWinningNumberRepository } from './infrastructure/adapters/infra-wi
 import { WINNING_NUMBER_FETCHER_TOKEN } from './domain/ports/winning-number-fetcher.port';
 import { DhlotteryWinningNumberFetcher } from './infrastructure/adapters/dhlottery-winning-number.fetcher';
 import { CommandHandlers, QueryHandlers, EventHandlers } from './application';
+import { WinningShopRankingService } from './application/services/winning-shop-ranking.service';
 
 @Module({
   imports: [
@@ -29,7 +30,12 @@ import { CommandHandlers, QueryHandlers, EventHandlers } from './application';
     ...CommandHandlers,
     ...QueryHandlers,
     ...EventHandlers,
+    WinningShopRankingService,
   ],
-  exports: [WINNING_NUMBER_REPOSITORY_TOKEN, CqrsModule],
+  exports: [
+    WINNING_NUMBER_REPOSITORY_TOKEN,
+    CqrsModule,
+    WinningShopRankingService,
+  ],
 })
 export class WinningNumberModule {}

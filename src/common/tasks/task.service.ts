@@ -4,6 +4,7 @@ import { CommandBus } from '@nestjs/cqrs';
 import { HacttoCronExpression } from './hactto-cron-expression.enum';
 import { FetchRecentWinningNumberCommand } from '../../modules/number/application/commands/fetch-recent-winning-number.command';
 import { FetchWinningShopsCommand } from '../../modules/number/application/commands/fetch-winning-shops.command';
+import { WinningShopRankingService } from '../../modules/number/application/services/winning-shop-ranking.service';
 import { AnalyzeCommand } from '../../modules/lottery-analysis/application/commands/analyze.command';
 import { PublishAiWeeklyBriefingCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-weekly-briefing.command';
 import { PublishAiQuantAnalysisCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-quant-analysis.command';
@@ -20,7 +21,7 @@ import {
   IPaymentRepository,
   PAYMENT_REPOSITORY_TOKEN,
 } from '../../modules/user/domain/ports/payment.port';
-import { PortoneClient } from '../../modules/user/infrastructure/clients/portone.client';
+import { EVENT_PAYMENT_KEY_PREFIX } from '../../modules/user/application/payment.service';
 import { randomUUID } from 'crypto';
 import { prisma } from '../../libs/prisma';
 import * as fs from 'fs';
@@ -40,9 +41,10 @@ export class TaskService {
     private readonly honRepository: IHonRepository,
     @Inject(PAYMENT_REPOSITORY_TOKEN)
     private readonly paymentRepository: IPaymentRepository,
-    private readonly portoneClient: PortoneClient,
     @Optional() private readonly kmaWeatherService?: KmaWeatherService,
     @Optional() private readonly slackNotifierService?: SlackNotifierService,
+    @Optional()
+    private readonly winningShopRankingService?: WinningShopRankingService,
   ) {}
 
   @Cron(HacttoCronExpression.SATURDAY_AT_9PM, {
@@ -164,6 +166,7 @@ export class TaskService {
 
             this.logger.debug(`Triggering winning shops synchronization...`);
             await this.commandBus.execute(new FetchWinningShopsCommand());
+            await this.winningShopRankingService?.invalidateCache();
             this.logger.debug(`Winning shops synchronization completed.`);
 
             await this.triggerSaturdayUserWinnersShorts(result.episode);
@@ -281,16 +284,16 @@ export class TaskService {
               ? '월간 무제한 구독 (갱신)'
               : '연간 무제한 구독 (갱신)';
 
-          // 2. 포트원 빌링 결제 요청
-          const portoneResult = await this.portoneClient.payWithBillingKey(
-            paymentId,
-            sub.billingKey,
-            amount,
-            orderName,
+          // 2. 이벤트 체험 구독은 외부 PG 청구 없이 만료 처리 (정식 PG 연동 시 어댑터 연결)
+          const isEventSubscription = sub.billingKey.startsWith(
+            EVENT_PAYMENT_KEY_PREFIX,
           );
+          const isLiveMode =
+            (process.env.PAYMENT_MODE || 'EVENT').toUpperCase() === 'LIVE';
 
-          if (portoneResult.success) {
-            // 결제 이벤트 기록 (PaymentRequested -> PaymentApproved -> SubscriptionRenewed)
+          if (isEventSubscription && !isLiveMode) {
+            // 이벤트 기간 중에는 체험 구독 갱신 흐름을 동일하게 유지
+            const approvedAt = new Date();
             await this.paymentRepository.saveEvent({
               paymentId,
               version: 1,
@@ -309,11 +312,10 @@ export class TaskService {
               eventType: 'PaymentApproved',
               payload: {
                 paymentKey: sub.billingKey,
-                approvedAt: portoneResult.approvedAt || new Date(),
+                approvedAt,
               },
             });
 
-            // Projection 생성
             await this.paymentRepository.saveProjection({
               paymentId,
               userId: sub.userId,
@@ -322,12 +324,11 @@ export class TaskService {
               orderName,
               status: 'PAID',
               paymentKey: sub.billingKey,
-              approvedAt: portoneResult.approvedAt || new Date(),
-              createdAt: new Date(),
-              updatedAt: new Date(),
+              approvedAt,
+              createdAt: approvedAt,
+              updatedAt: approvedAt,
             });
 
-            // 다음 결제일 및 종료일 연장 계산
             const nextPaymentAt = new Date(sub.nextPaymentAt);
             const endsAt = new Date(sub.endsAt);
             if (sub.plan === 'MONTHLY') {
@@ -360,12 +361,11 @@ export class TaskService {
             });
 
             this.logger.log(
-              `Successfully renewed subscription for user: ${sub.userId}`,
+              `Successfully renewed event subscription for user: ${sub.userId}`,
             );
           } else {
-            // 결제 실패 시 구독 만료 처리 및 실패 이벤트 기록
             this.logger.warn(
-              `Subscription renewal failed for user: ${sub.userId}. Reason: ${portoneResult.failReason}`,
+              `Expiring subscription for user ${sub.userId} (no active PG billing adapter or event ended).`,
             );
 
             await this.paymentRepository.saveEvent({
@@ -374,7 +374,9 @@ export class TaskService {
               eventType: 'SubscriptionRenewalFailed',
               payload: {
                 userId: sub.userId,
-                reason: portoneResult.failReason || 'Renewal payment failed',
+                reason: isEventSubscription
+                  ? 'Event period ended'
+                  : 'PG billing adapter not configured',
               },
             });
 

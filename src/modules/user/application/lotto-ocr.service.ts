@@ -23,6 +23,106 @@ export class LottoOcrService {
     this.textractClient = new TextractClient(config);
   }
 
+  /**
+   * Fast, in-memory Donghaeng Lottery QR code parser for /analyze & /history.
+   * Extracts episode and up to 5 games (each 6 sorted unique numbers in 1..45).
+   */
+  async scanTicketBuffer(
+    rawBuffer: Buffer,
+  ): Promise<{ episode: number | null; games: number[][] }> {
+    if (!rawBuffer || rawBuffer.length === 0) {
+      throw new BadRequestException('업로드된 이미지가 비어 있습니다.');
+    }
+
+    let rotatedBuffer: Buffer;
+    try {
+      rotatedBuffer = await sharp(rawBuffer).rotate().toBuffer();
+    } catch {
+      throw new BadRequestException(
+        '지원하지 않는 이미지 형식입니다. JPG, PNG, WebP 이미지를 올려주세요.',
+      );
+    }
+
+    let decodedData: string | null = null;
+    const targetWidths = [800, 1200, 500];
+
+    for (const width of targetWidths) {
+      try {
+        const { data, info } = await sharp(rotatedBuffer)
+          .resize({ width, withoutEnlargement: true })
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+
+        const decoded = jsQR(
+          new Uint8ClampedArray(data),
+          info.width,
+          info.height,
+        );
+        if (decoded?.data) {
+          decodedData = decoded.data;
+          break;
+        }
+      } catch {
+        // Try next width
+      }
+    }
+
+    if (!decodedData) {
+      throw new BadRequestException(
+        '로또 용지의 QR 코드를 인식하지 못했습니다. QR 코드가 선명하게 보이도록 밝은 곳에서 정면으로 촬영하거나 직접 번호를 입력해 주세요.',
+      );
+    }
+
+    if (!decodedData.includes('lotto') && !decodedData.includes('dhlottery')) {
+      throw new BadRequestException(
+        '동행복권 로또 6/45 QR 코드가 아닙니다. 용지 우측 상단의 QR 코드를 촬영해 주세요.',
+      );
+    }
+
+    const urlMatch = decodedData.match(/v=(\d+)(.*)/);
+    if (!urlMatch) {
+      throw new BadRequestException(
+        'QR 코드에서 로또 번호 형식을 읽을 수 없습니다.',
+      );
+    }
+
+    const episode = parseInt(urlMatch[1], 10);
+    const numbersStr = urlMatch[2];
+    const rows = numbersStr.match(/[mq](\d{12})/g) || [];
+
+    const games: number[][] = [];
+    for (const row of rows.slice(0, 5)) {
+      const digits = row.slice(1);
+      const nums = [
+        parseInt(digits.slice(0, 2), 10),
+        parseInt(digits.slice(2, 4), 10),
+        parseInt(digits.slice(4, 6), 10),
+        parseInt(digits.slice(6, 8), 10),
+        parseInt(digits.slice(8, 10), 10),
+        parseInt(digits.slice(10, 12), 10),
+      ];
+      const uniqueValid = Array.from(
+        new Set(nums.filter((n) => Number.isInteger(n) && n >= 1 && n <= 45)),
+      ).sort((a, b) => a - b);
+
+      if (uniqueValid.length === 6) {
+        games.push(uniqueValid);
+      }
+    }
+
+    if (games.length === 0) {
+      throw new BadRequestException(
+        'QR 코드에서 유효한 6개 로또 번호 조합을 찾지 못했습니다.',
+      );
+    }
+
+    return {
+      episode: Number.isFinite(episode) ? episode : null,
+      games,
+    };
+  }
+
   async analyzeLottoImage(
     imageUrl: string,
   ): Promise<{ episode: number; rank: number; lottoIdentifier?: string }> {
