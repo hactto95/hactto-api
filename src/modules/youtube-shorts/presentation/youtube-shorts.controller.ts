@@ -193,6 +193,12 @@ export class YoutubeShortsController {
       recommendation?: Record<string, any>;
       review?: Record<string, any>;
       weather?: Record<string, any>;
+      thumbnail?: {
+        headline?: string;
+        highlightKeyword?: string;
+        topBadge?: string;
+        subCaption?: string;
+      } | null;
       scenes?: Array<{
         id: string;
         subtitle?: string;
@@ -245,6 +251,28 @@ export class YoutubeShortsController {
     }
     if (body.weather && typeof body.weather === 'object') {
       manifest.weather = { ...(manifest.weather || {}), ...body.weather };
+    }
+    if (body.thumbnail === null) {
+      delete manifest.thumbnail;
+    } else if (body.thumbnail && typeof body.thumbnail === 'object') {
+      const nextThumbnail: Record<string, string> = {};
+      const fields = [
+        'headline',
+        'highlightKeyword',
+        'topBadge',
+        'subCaption',
+      ] as const;
+      for (const field of fields) {
+        const val = body.thumbnail[field];
+        if (typeof val === 'string' && val.trim().length > 0) {
+          nextThumbnail[field] = val.trim();
+        }
+      }
+      if (Object.keys(nextThumbnail).length > 0) {
+        manifest.thumbnail = nextThumbnail;
+      } else {
+        delete manifest.thumbnail;
+      }
     }
 
     if (Array.isArray(body.scenes) && Array.isArray(manifest.scenes)) {
@@ -445,6 +473,20 @@ export class YoutubeShortsController {
     };
   }
 
+  @ApiOperation({
+    summary:
+      '[Admin] 이미 업로드된 YouTube 숏츠의 커스텀 썸네일만 단독 재렌더링·교체 실행',
+  })
+  @Admin()
+  @Post('manager/youtube-shorts/:id/thumbnail-replace')
+  async replaceShortsThumbnail(@Param('id') id: string) {
+    const result = await this.dispatcherService.dispatchThumbnailReplace(id);
+    return {
+      success: true,
+      data: result,
+    };
+  }
+
   // =========================================================================
   // GitHub Actions Render Worker Callbacks (가드레일 3 & 5: 서명 시크릿 검증)
   // =========================================================================
@@ -634,6 +676,72 @@ export class YoutubeShortsController {
         id: updated.id,
         status: updated.status,
         youtubeVideoId: updated.youtubeVideoId,
+      },
+    };
+  }
+
+  @ApiOperation({
+    summary:
+      '[Worker] GitHub Actions 썸네일 단독 교체(thumbnail_only) 완료/실패 콜백 (메인 Job status 비오염 격리)',
+  })
+  @Post('youtube-shorts/worker/jobs/:id/thumbnail-complete')
+  async completeWorkerThumbnail(
+    @Param('id') id: string,
+    @Headers('x-shorts-webhook-secret') secretHeader: string,
+    @Body()
+    body: {
+      success: boolean;
+      githubRunId?: string;
+      status?: 'APPLIED' | 'SKIPPED' | 'FAILED';
+      reason?: string;
+    },
+  ) {
+    this.verifyWorkerSecret(secretHeader);
+
+    const job = await prisma.youtubeShortsJob.findUnique({ where: { id } });
+    if (!job) {
+      return {
+        success: false,
+        message: `Shorts job already deleted: ${id}`,
+      };
+    }
+
+    let manifest: Record<string, any> = {};
+    try {
+      manifest = JSON.parse(job.manifestJson);
+    } catch {
+      manifest = {};
+    }
+
+    const nowIso = new Date().toISOString();
+    const syncStatus = body.success ? 'APPLIED' : 'FAILED';
+    manifest.thumbnailSync = {
+      status: syncStatus,
+      requestedAt: manifest.thumbnailSync?.requestedAt || nowIso,
+      updatedAt: nowIso,
+      githubRunId:
+        body.githubRunId || manifest.thumbnailSync?.githubRunId || null,
+      error: body.success
+        ? null
+        : body.reason ||
+          'YouTube 썸네일 교체 중 알 수 없는 오류가 발생했습니다.',
+    };
+
+    // Guardrail: 기존 UPLOADED 상태의 status, errorMessage, uploadedAt을 절대 변경하지 않음
+    await prisma.youtubeShortsJob.update({
+      where: { id },
+      data: {
+        manifestJson: JSON.stringify(manifest),
+      },
+    });
+
+    return {
+      success: true,
+      data: {
+        id: job.id,
+        status: job.status,
+        youtubeVideoId: job.youtubeVideoId,
+        thumbnailSync: manifest.thumbnailSync,
       },
     };
   }
