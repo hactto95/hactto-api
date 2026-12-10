@@ -30,6 +30,7 @@ import {
 import { SHORTS_LEGAL_DISCLAIMER } from '../../../common/services/gemini.service';
 import { sanitizeTriviaNarrationForTts } from '../domain/constants/lotto-trivia.constants';
 import {
+  DEFAULT_FALLBACK_TTS_VOICE,
   SHORTS_TTS_VOICE_PRESETS,
   isValidShortsTtsVoice,
 } from '../domain/constants/tts-voices.constants';
@@ -219,38 +220,42 @@ export class YoutubeShortsController {
       manifest.title = body.title.trim();
     }
 
+    const isReviewEditable = job.status === ShortsJobStatus.READY_FOR_REVIEW;
     const requestedVoice = body.ttsVoice?.trim();
     if (requestedVoice && !isValidShortsTtsVoice(requestedVoice)) {
       throw new BadRequestException(
         `지원하지 않는 TTS 보이스입니다: ${requestedVoice}`,
       );
     }
+    const currentVoice = manifest.ttsVoice || DEFAULT_FALLBACK_TTS_VOICE;
     const voiceChanged = Boolean(
-      requestedVoice && requestedVoice !== manifest.ttsVoice,
+      requestedVoice && requestedVoice !== currentVoice,
     );
     const willSynthesizeTts = voiceChanged || Boolean(body.regenerateTts);
 
-    if (willSynthesizeTts && job.status !== ShortsJobStatus.READY_FOR_REVIEW) {
+    if (willSynthesizeTts && !isReviewEditable) {
       throw new ConflictException(
         '검수 대기(READY_FOR_REVIEW) 상태에서만 TTS 음성을 재합성할 수 있습니다.',
       );
     }
 
-    // 가드레일 3: 루트 메타데이터(trivia / recommendation / review) 양방향 영속화
-    if (body.trivia && typeof body.trivia === 'object') {
-      manifest.trivia = { ...(manifest.trivia || {}), ...body.trivia };
-    }
-    if (body.recommendation && typeof body.recommendation === 'object') {
-      manifest.recommendation = {
-        ...(manifest.recommendation || {}),
-        ...body.recommendation,
-      };
-    }
-    if (body.review && typeof body.review === 'object') {
-      manifest.review = { ...(manifest.review || {}), ...body.review };
-    }
-    if (body.weather && typeof body.weather === 'object') {
-      manifest.weather = { ...(manifest.weather || {}), ...body.weather };
+    // 가드레일 3: 루트 메타데이터(trivia / recommendation / review / weather)는 검수 대기 상태에서만 수정 허용
+    if (isReviewEditable) {
+      if (body.trivia && typeof body.trivia === 'object') {
+        manifest.trivia = { ...(manifest.trivia || {}), ...body.trivia };
+      }
+      if (body.recommendation && typeof body.recommendation === 'object') {
+        manifest.recommendation = {
+          ...(manifest.recommendation || {}),
+          ...body.recommendation,
+        };
+      }
+      if (body.review && typeof body.review === 'object') {
+        manifest.review = { ...(manifest.review || {}), ...body.review };
+      }
+      if (body.weather && typeof body.weather === 'object') {
+        manifest.weather = { ...(manifest.weather || {}), ...body.weather };
+      }
     }
     if (body.thumbnail === null) {
       delete manifest.thumbnail;
@@ -275,7 +280,11 @@ export class YoutubeShortsController {
       }
     }
 
-    if (Array.isArray(body.scenes) && Array.isArray(manifest.scenes)) {
+    if (
+      isReviewEditable &&
+      Array.isArray(body.scenes) &&
+      Array.isArray(manifest.scenes)
+    ) {
       const editMap = new Map(body.scenes.map((s) => [s.id, s]));
       let cursorFrame = 0;
 
