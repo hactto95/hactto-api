@@ -1,6 +1,9 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { YoutubeShortsController } from './youtube-shorts.controller';
-import { SHORTS_TTS_VOICE_PRESETS } from '../domain/constants/tts-voices.constants';
+import {
+  DEFAULT_FALLBACK_TTS_VOICE,
+  SHORTS_TTS_VOICE_PRESETS,
+} from '../domain/constants/tts-voices.constants';
 import { prisma } from '../../../libs/prisma';
 import { ShortsJobStatus } from '../../../generated/prisma/client';
 
@@ -278,5 +281,127 @@ describe('YoutubeShortsController (Voice Presets & TOCTOU Re-synthesis)', () => 
     const updateCall = (prisma.youtubeShortsJob.update as jest.Mock).mock
       .calls[0][0];
     expect(Object.keys(updateCall.data)).toEqual(['manifestJson']);
+  });
+
+  it('allows title/thumbnail update on UPLOADED legacy job without ttsVoice and keeps scenes/totalFrames/trivia immutable', async () => {
+    const legacyManifest = {
+      ...baseManifest,
+      ttsVoice: undefined,
+      trivia: { question: '원본 퀴즈 질문' },
+      scenes: [
+        {
+          ...baseManifest.scenes[0],
+          durationInFrames: 20, // legacy frame below minAllowedFrames
+        },
+        baseManifest.scenes[1],
+      ],
+      totalFrames: 140,
+    };
+    const uploadedLegacyJob = {
+      id: 'job-legacy-uploaded',
+      status: ShortsJobStatus.UPLOADED,
+      youtubeVideoId: 'vid-legacy',
+      title: '기존 제목',
+      description: '기존 설명',
+      tags: '[]',
+      manifestJson: JSON.stringify(legacyManifest),
+      totalFrames: 140,
+    };
+
+    (prisma.youtubeShortsJob.findUnique as jest.Mock).mockResolvedValue(
+      uploadedLegacyJob,
+    );
+    (prisma.youtubeShortsJob.update as jest.Mock).mockImplementation(
+      ({ data }) => Promise.resolve({ ...uploadedLegacyJob, ...data }),
+    );
+
+    const saved = await controller.updateShortsJob('job-legacy-uploaded', {
+      title: '새 숏츠 제목 #Shorts',
+      description: '새 설명',
+      ttsVoice: DEFAULT_FALLBACK_TTS_VOICE,
+      regenerateTts: false,
+      trivia: { question: '변조 시도 질문' },
+      thumbnail: { headline: '새 썸네일' },
+      scenes: [
+        {
+          id: 'scene-weekly-intro',
+          subtitle: '변조 시도 자막',
+          durationInFrames: 999,
+        },
+      ],
+    });
+
+    expect(mockGoogleTtsService.synthesizeScenes).not.toHaveBeenCalled();
+    expect(mockGoogleTtsService.synthesizeSingleScene).not.toHaveBeenCalled();
+    expect(saved.data.title).toBe('새 숏츠 제목 #Shorts');
+    expect(saved.data.manifest.thumbnail).toEqual({ headline: '새 썸네일' });
+    // Scenes, totalFrames, and trivia must remain untouched for UPLOADED jobs
+    expect(saved.data.manifest.scenes[0].subtitle).toBe('핵또 주간 로또 숏츠');
+    expect(saved.data.manifest.scenes[0].durationInFrames).toBe(20);
+    expect(saved.data.manifest.totalFrames).toBe(140);
+    expect(saved.data.manifest.trivia).toEqual({ question: '원본 퀴즈 질문' });
+  });
+
+  it('does not trigger accidental full-scene TTS re-synthesis on READY_FOR_REVIEW legacy job when default ttsVoice is sent', async () => {
+    const legacyManifest = {
+      ...baseManifest,
+      ttsVoice: undefined,
+    };
+    const reviewLegacyJob = {
+      id: 'job-legacy-review',
+      status: ShortsJobStatus.READY_FOR_REVIEW,
+      title: '기존 제목',
+      description: '기존 설명',
+      tags: '[]',
+      manifestJson: JSON.stringify(legacyManifest),
+      totalFrames: 300,
+    };
+
+    (prisma.youtubeShortsJob.findUnique as jest.Mock).mockResolvedValue(
+      reviewLegacyJob,
+    );
+    (prisma.youtubeShortsJob.update as jest.Mock).mockImplementation(
+      ({ data }) => Promise.resolve({ ...reviewLegacyJob, ...data }),
+    );
+
+    const saved = await controller.updateShortsJob('job-legacy-review', {
+      title: '수정된 제목 #Shorts',
+      ttsVoice: DEFAULT_FALLBACK_TTS_VOICE,
+      regenerateTts: false,
+    });
+
+    expect(mockGoogleTtsService.synthesizeScenes).not.toHaveBeenCalled();
+    expect(prisma.youtubeShortsJob.updateMany).not.toHaveBeenCalled();
+    expect(prisma.youtubeShortsJob.update).toHaveBeenCalledTimes(1);
+    expect(saved.data.title).toBe('수정된 제목 #Shorts');
+  });
+
+  it('still rejects UPLOADED job with ConflictException when regenerateTts is true or voice actually changes', async () => {
+    const legacyManifest = {
+      ...baseManifest,
+      ttsVoice: undefined,
+    };
+    (prisma.youtubeShortsJob.findUnique as jest.Mock).mockResolvedValue({
+      id: 'job-legacy-uploaded-2',
+      status: ShortsJobStatus.UPLOADED,
+      title: '기존 제목',
+      description: '기존 설명',
+      tags: '[]',
+      manifestJson: JSON.stringify(legacyManifest),
+      totalFrames: 300,
+    });
+
+    await expect(
+      controller.updateShortsJob('job-legacy-uploaded-2', {
+        ttsVoice: 'ko-KR-Chirp3-HD-Puck',
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    await expect(
+      controller.updateShortsJob('job-legacy-uploaded-2', {
+        regenerateTts: true,
+      }),
+    ).rejects.toThrow(ConflictException);
+    expect(mockGoogleTtsService.synthesizeScenes).not.toHaveBeenCalled();
   });
 });
