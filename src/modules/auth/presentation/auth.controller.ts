@@ -7,12 +7,20 @@ import {
   HttpCode,
   HttpStatus,
   Req,
+  BadRequestException,
 } from '@nestjs/common';
 import { AuthService } from '../application/auth.service';
+import {
+  GuestTrialFeature,
+  GuestTrialService,
+} from '../../../common/services/guest-trial.service';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly guestTrialService: GuestTrialService,
+  ) {}
 
   @Post('send-verification')
   @HttpCode(HttpStatus.OK)
@@ -46,6 +54,23 @@ export class AuthController {
         .replace(/^::ffff:/, '')
         .trim() || '0.0.0.0'
     );
+  }
+
+  @Post('guest-trial')
+  @HttpCode(HttpStatus.OK)
+  async issueGuestTrialToken(
+    @Req() req: any,
+    @Body('feature') feature: GuestTrialFeature,
+  ) {
+    if (feature !== 'generate' && feature !== 'analyze') {
+      throw new BadRequestException('지원하지 않는 체험 기능입니다.');
+    }
+    const clientIp = this.extractClientIp(req);
+    const result = await this.guestTrialService.issueToken(clientIp, feature);
+    return {
+      success: true,
+      data: result,
+    };
   }
 
   @Post('signup')

@@ -6,6 +6,7 @@ import { SystemStatusController } from './utils/system-status/system-status.cont
 import { UserCleanupTask } from './tasks/user-cleanup.task';
 import { GeminiService } from './services/gemini.service';
 import { SlackNotifierService } from './services/slack-notifier.service';
+import { GuestTrialService } from './services/guest-trial.service';
 
 @Global()
 @Module({
@@ -17,6 +18,7 @@ import { SlackNotifierService } from './services/slack-notifier.service';
     UserCleanupTask,
     GeminiService,
     SlackNotifierService,
+    GuestTrialService,
   ],
   exports: [
     RequestParser,
@@ -25,6 +27,7 @@ import { SlackNotifierService } from './services/slack-notifier.service';
     UserCleanupTask,
     GeminiService,
     SlackNotifierService,
+    GuestTrialService,
   ],
 })
 export class CommonModule {}

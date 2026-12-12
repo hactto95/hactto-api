@@ -5,6 +5,7 @@ import {
 } from '@aws-sdk/client-textract';
 import * as fs from 'fs';
 import * as path from 'path';
+import { createHash } from 'crypto';
 import sharp, { OverlayOptions } from 'sharp';
 import jsQR from 'jsqr';
 import { prisma } from '../../../libs/prisma';
@@ -123,9 +124,12 @@ export class LottoOcrService {
     };
   }
 
-  async analyzeLottoImage(
-    imageUrl: string,
-  ): Promise<{ episode: number; rank: number; lottoIdentifier?: string }> {
+  async analyzeLottoImage(imageUrl: string): Promise<{
+    episode: number;
+    rank: number;
+    lottoIdentifier?: string;
+    verificationType: 'QR' | 'ONLINE_OCR';
+  }> {
     // 1. Read from local filesystem
     let buffer: Buffer;
     let filePath = '';
@@ -152,6 +156,7 @@ export class LottoOcrService {
     let qrEpisode: number | undefined;
     let qrNumbers: number[][] = [];
     let qrUrl: string | undefined;
+    let verificationType: 'QR' | 'ONLINE_OCR' = 'ONLINE_OCR';
     try {
       // JSQR에 넘길 이미지 데이터 (대용량 이미지에서 QR 인식이 실패하는 것을 방지하기 위해 리사이징)
       const { data, info } = await sharp(buffer)
@@ -171,6 +176,7 @@ export class LottoOcrService {
           );
         }
 
+        verificationType = 'QR';
         qrUrl = decoded.data;
         // Extract episode and numbers from QR URL (e.g. v=1126m011213141516m...)
         const urlMatch = decoded.data.match(/v=(\d+)(.*)/);
@@ -193,10 +199,6 @@ export class LottoOcrService {
             });
           }
         }
-      } else {
-        throw new BadRequestException(
-          '중복 인증 방지를 위해 QR코드 인식이 필수입니다. QR코드가 밝고 선명하게 보이도록 정면에서 다시 촬영해주세요.',
-        );
       }
     } catch (e) {
       console.error(e);
@@ -228,6 +230,7 @@ export class LottoOcrService {
       qrEpisode,
       qrNumbers,
       qrUrl,
+      verificationType,
     );
   }
 
@@ -238,7 +241,13 @@ export class LottoOcrService {
     qrEpisode?: number,
     qrNumbers?: number[][],
     qrUrl?: string,
-  ): Promise<{ episode: number; rank: number; lottoIdentifier?: string }> {
+    verificationType: 'QR' | 'ONLINE_OCR' = 'QR',
+  ): Promise<{
+    episode: number;
+    rank: number;
+    lottoIdentifier?: string;
+    verificationType: 'QR' | 'ONLINE_OCR';
+  }> {
     const blocks =
       response.Blocks?.filter((block: any) => block.BlockType === 'LINE') || [];
 
@@ -390,8 +399,14 @@ export class LottoOcrService {
         });
       }
     } else {
-      // QR 코드 데이터가 없으면 Textract 결과 그대로 사용
+      // QR 코드 데이터가 없으면 Textract 결과 그대로 사용 (온라인 구매 내역 OCR 폴백)
       parsedBlocks.push(...textractBlocks);
+    }
+
+    if (parsedBlocks.length === 0) {
+      throw new BadRequestException(
+        '로또 번호를 인식할 수 없습니다. 종이 복권은 QR코드가 선명하게 보이도록 정면 촬영하고, 온라인 구매 내역은 라이트모드에서 회차와 6개 번호가 모두 보이게 전체 화면을 캡처해 주세요.',
+      );
     }
 
     // 3. 당첨 번호 조회 및 등수 판독
@@ -493,6 +508,28 @@ export class LottoOcrService {
       // 블러 처리에 실패해도 분석 결과 자체는 반환함
     }
 
-    return { episode, rank: bestRank, lottoIdentifier: qrUrl };
+    let resolvedIdentifier = qrUrl;
+    if (verificationType === 'ONLINE_OCR') {
+      const allLines = blocks.map((b: any) => String(b.Text || '')).join('\n');
+      const issueMatch = allLines.match(
+        /(?:발행번호|거래번호|주문번호|TR\s*NO)[^\dA-Za-z-]*([0-9A-Za-z-]{10,32})/i,
+      );
+      const normalizedRows = parsedBlocks
+        .map((pb) => [...pb.nums].sort((a, b) => a - b).join('-'))
+        .sort()
+        .join('|');
+      const fingerprintSource = issueMatch
+        ? `${episode}:${issueMatch[1]}:${normalizedRows}`
+        : `${episode}:${normalizedRows}`;
+      const hash = createHash('sha256').update(fingerprintSource).digest('hex');
+      resolvedIdentifier = `online:${episode}:${hash}`;
+    }
+
+    return {
+      episode,
+      rank: bestRank,
+      lottoIdentifier: resolvedIdentifier,
+      verificationType,
+    };
   }
 }
