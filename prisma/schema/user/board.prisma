@@ -9,6 +9,11 @@ enum ReportStatus {
   RESOLVED
 }
 
+enum WinningVerificationType {
+  QR
+  ONLINE_OCR
+}
+
 model Post {
   id               Int           @id @default(autoincrement())
   userId           String        @map("user_id")
@@ -18,9 +23,10 @@ model Post {
   contentFormat    String        @default("PLAIN") @map("content_format") @db.VarChar(10)
   imageUrl         String?       @map("image_url") @db.VarChar(500)
   originalFileName String?       @map("original_file_name") @db.VarChar(500)
-  lottoRank        Int?          @map("lotto_rank")
-  lottoRound       Int?          @map("lotto_round")
-  lottoIdentifier  String?       @unique @map("lotto_identifier") @db.VarChar(500)
+  lottoRank        Int?                     @map("lotto_rank")
+  lottoRound       Int?                     @map("lotto_round")
+  lottoIdentifier  String?                  @unique @map("lotto_identifier") @db.VarChar(500)
+  verificationType WinningVerificationType? @map("verification_type")
   viewCount        Int           @default(0) @map("view_count")
   createdAt        DateTime      @default(now()) @map("created_at")
   updatedAt        DateTime      @updatedAt @map("updated_at")
