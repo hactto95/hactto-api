@@ -207,4 +207,28 @@ describe('BoardController - View Count & Sorting', () => {
       );
     });
   });
+
+  describe('analyzeLotto and verificationType separation', () => {
+    it('returns verificationType ONLINE_OCR from analyzeLotto when not duplicated', async () => {
+      mockLottoOcrService.analyzeLottoImage.mockResolvedValue({
+        episode: 1150,
+        rank: 5,
+        lottoIdentifier: 'online:1150:abc123',
+        verificationType: 'ONLINE_OCR',
+      });
+      (prisma.post.findUnique as jest.Mock).mockResolvedValue(null);
+
+      const res = await controller.analyzeLotto(
+        'https://hactto.com/hactto/v1/attachments/online.png',
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.data).toEqual({
+        episode: 1150,
+        rank: 5,
+        lottoIdentifier: 'online:1150:abc123',
+        verificationType: 'ONLINE_OCR',
+      });
+    });
+  });
 });

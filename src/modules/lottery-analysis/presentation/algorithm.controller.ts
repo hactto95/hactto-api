@@ -6,6 +6,7 @@ import {
   Post,
   Put,
   Req,
+  Headers,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
@@ -26,6 +27,7 @@ import { FetchAlgorithmCommand } from '../application/commands/fetch-algorithm.c
 import { UpdateAlgorithmRequestDto } from './dtos/requests/update-algorithm-request.dto';
 import { UpdateAlgorithmCommand } from '../application/commands/update-algorithm.command';
 import { PremiumAccessPolicy } from '../application/services/premium-access.policy';
+import { GuestTrialService } from '../../../common/services/guest-trial.service';
 
 @ApiTags('- Algorithm')
 @Controller('algorithms')
@@ -34,6 +36,7 @@ export class AlgorithmController {
     private readonly commandBus: CommandBus,
     private readonly queryBus: QueryBus,
     private readonly premiumAccessPolicy: PremiumAccessPolicy,
+    private readonly guestTrialService: GuestTrialService,
   ) {}
 
   @ApiOperation({
@@ -114,6 +117,72 @@ export class AlgorithmController {
   async fetchAlgorithm(): Promise<void> {
     const command = new FetchAlgorithmCommand();
     await this.commandBus.execute(command);
+  }
+
+  @ApiOperation({
+    summary: 'Generate winning number (one-time guest trial without login)',
+  })
+  @ApiParam({
+    name: 'type',
+    description: '알고리즘 타입 (STANDARD)',
+  })
+  @ResponseMessage('success.generate')
+  @Post(':type/generate-trial')
+  async generateTrialPrediction(
+    @Param('type') type: string,
+    @Body() dto: GeneratePredictionRequestDto,
+    @Headers('x-guest-trial-token') trialToken?: string,
+  ): Promise<GeneratePredictionResponseDto> {
+    await this.guestTrialService.consumeTokenOrThrow(trialToken, 'generate');
+    const command = new GeneratePredictionCommand(
+      type,
+      undefined,
+      dto.weights,
+      dto.oddCount,
+      true,
+    );
+    const generated = await this.commandBus.execute(command);
+    const parseMaybeJson = <T>(val: T | string): T =>
+      typeof val === 'string' ? (JSON.parse(val) as T) : val;
+    return plainToInstance(GeneratePredictionResponseDto, {
+      numbers: generated.getNumberArray(),
+      insight: generated.insight,
+      analysis: generated.analysis
+        ? {
+            id: generated.analysis.id,
+            reliability: generated.analysis.getReliability(),
+            sum: generated.analysis.sum,
+            cnt0s: generated.analysis.cnt0s,
+            cnt10s: generated.analysis.cnt10s,
+            cnt20s: generated.analysis.cnt20s,
+            cnt30s: generated.analysis.cnt30s,
+            cnt40s: generated.analysis.cnt40s,
+            sumLastDigits: generated.analysis.sumLastDigits,
+            lastDigit0: parseMaybeJson(generated.analysis.lastDigit0),
+            lastDigit1: parseMaybeJson(generated.analysis.lastDigit1),
+            lastDigit2: parseMaybeJson(generated.analysis.lastDigit2),
+            lastDigit3: parseMaybeJson(generated.analysis.lastDigit3),
+            lastDigit4: parseMaybeJson(generated.analysis.lastDigit4),
+            lastDigit5: parseMaybeJson(generated.analysis.lastDigit5),
+            lastDigit6: parseMaybeJson(generated.analysis.lastDigit6),
+            lastDigit7: parseMaybeJson(generated.analysis.lastDigit7),
+            lastDigit8: parseMaybeJson(generated.analysis.lastDigit8),
+            lastDigit9: parseMaybeJson(generated.analysis.lastDigit9),
+            even: generated.analysis.even,
+            odd: generated.analysis.odd,
+            hot: generated.analysis.hot,
+            warm: generated.analysis.warm,
+            cold: generated.analysis.cold,
+            low: generated.analysis.low,
+            high: generated.analysis.high,
+            ac: generated.analysis.ac,
+            consecutive: parseMaybeJson(generated.analysis.consecutive),
+            temperatures: (generated.analysis as any).temperatures,
+          }
+        : undefined,
+      chargedHon: 0,
+      listPriceHon: 0,
+    });
   }
 
   @ApiOperation({

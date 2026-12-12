@@ -4,5 +4,6 @@ export class GeneratePredictionCommand {
     public readonly userId?: string,
     public readonly weights?: number[],
     public readonly oddCount?: number,
+    public readonly isTrial = false,
   ) {}
 }

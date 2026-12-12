@@ -9,10 +9,30 @@ export interface SystemStatus {
   estimatedCompletionTime?: string;
 }
 
+export type AdSlotKey =
+  | 'desktop_rail_left'
+  | 'desktop_rail_right'
+  | 'mobile_top_banner'
+  | 'editorial_in_article'
+  | 'board_in_feed'
+  | 'result_below_cta';
+
+export type AdSlotFlags = Record<AdSlotKey, boolean>;
+
+export const DEFAULT_AD_SLOT_FLAGS: AdSlotFlags = {
+  desktop_rail_left: true,
+  desktop_rail_right: true,
+  mobile_top_banner: true,
+  editorial_in_article: true,
+  board_in_feed: true,
+  result_below_cta: true,
+};
+
 @Injectable()
 export class SystemStatusService implements OnModuleInit {
   private readonly REDIS_LOCK_KEY = 'system:status:analysis-in-progress';
   private readonly REDIS_PROGRESS_KEY = 'system:status:analysis-progress';
+  private readonly REDIS_AD_SLOTS_KEY = 'system:ad-slots:config';
   private readonly LOCK_TTL_SECONDS = 7200; // 2-hour safety TTL
 
   private readonly statusSubject = new BehaviorSubject<SystemStatus>({
@@ -137,5 +157,39 @@ export class SystemStatusService implements OnModuleInit {
    */
   getDetailedStatus(): SystemStatus {
     return this.statusSubject.value;
+  }
+
+  async getAdSlotFlags(): Promise<AdSlotFlags> {
+    try {
+      const raw = await this.redisService.get(this.REDIS_AD_SLOTS_KEY);
+      if (!raw) {
+        return { ...DEFAULT_AD_SLOT_FLAGS };
+      }
+      const parsed = JSON.parse(raw) as Partial<AdSlotFlags>;
+      const merged: AdSlotFlags = { ...DEFAULT_AD_SLOT_FLAGS };
+      for (const key of Object.keys(DEFAULT_AD_SLOT_FLAGS) as AdSlotKey[]) {
+        if (typeof parsed[key] === 'boolean') {
+          merged[key] = parsed[key];
+        }
+      }
+      return merged;
+    } catch {
+      return { ...DEFAULT_AD_SLOT_FLAGS };
+    }
+  }
+
+  async updateAdSlotFlags(partial: Partial<AdSlotFlags>): Promise<AdSlotFlags> {
+    const current = await this.getAdSlotFlags();
+    const updated: AdSlotFlags = { ...current };
+    for (const key of Object.keys(DEFAULT_AD_SLOT_FLAGS) as AdSlotKey[]) {
+      if (typeof partial[key] === 'boolean') {
+        updated[key] = partial[key];
+      }
+    }
+    await this.redisService.set(
+      this.REDIS_AD_SLOTS_KEY,
+      JSON.stringify(updated),
+    );
+    return updated;
   }
 }

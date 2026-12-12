@@ -121,6 +121,30 @@ export class PersonalAnalysisAutoSaveService {
     });
   }
 
+  async analyzeTrial(
+    prediction: number[],
+  ): Promise<NormalPersonalAnalysisResult> {
+    const sortedNumbers = this.normalizeNumbers(prediction);
+    const targetEpisode = await this.resolveTargetEpisode();
+    const personalAnalysis = await this.commandBus.execute<
+      AnalyzePersonalPredictionCommand,
+      DomainPersonalAnalysis
+    >(new AnalyzePersonalPredictionCommand(sortedNumbers));
+
+    const dto = plainToClass(
+      AnalyzePersonalPredictionResponseDto,
+      personalAnalysis,
+    );
+
+    return {
+      ...dto,
+      id: 0,
+      episode: targetEpisode,
+      numbers: sortedNumbers,
+      chargedHon: 0,
+    };
+  }
+
   async analyzeAndSaveNormal(
     userId: string,
     prediction: number[],

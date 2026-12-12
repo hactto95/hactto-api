@@ -97,11 +97,20 @@ export class CreatePostDto {
   lottoRound?: number;
 
   @ApiPropertyOptional({
-    description: 'Lotto identifier from QR code (only for WINNING)',
+    description:
+      'Lotto identifier from QR code or online OCR hash (only for WINNING)',
   })
   @IsOptional()
   @IsString()
   lottoIdentifier?: string;
+
+  @ApiPropertyOptional({
+    enum: ['QR', 'ONLINE_OCR'],
+    description: 'Verification method for WINNING post (QR or ONLINE_OCR)',
+  })
+  @IsOptional()
+  @IsIn(['QR', 'ONLINE_OCR'])
+  verificationType?: 'QR' | 'ONLINE_OCR';
 }
 
 export class UpdatePostDto {

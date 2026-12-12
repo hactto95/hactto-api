@@ -563,6 +563,10 @@ export class BoardController {
           body.category === BoardCategory.WINNING ? body.lottoRound : null,
         lottoIdentifier:
           body.category === BoardCategory.WINNING ? body.lottoIdentifier : null,
+        verificationType:
+          body.category === BoardCategory.WINNING
+            ? (body.verificationType ?? 'QR')
+            : null,
         attachments: body.attachments?.length
           ? {
               create: body.attachments.map((att: any) => ({

@@ -44,6 +44,50 @@ export class GeneratePredictionHandler implements ICommandHandler<GeneratePredic
   ) {}
 
   async execute(command: GeneratePredictionCommand): Promise<DomainPrediction> {
+    if (command.isTrial) {
+      const winningNumbers: AnalysisWinningNumber[] =
+        await this.winningNumberReader.findAll({ orderByEpisode: 'asc' });
+      const drawnWinningNumbers = winningNumbers.filter(
+        (wn) =>
+          wn.isDrawn !== false &&
+          wn.numbers.slice(0, 6).every((n) => n >= 1 && n <= 45),
+      );
+      const latestWinningNumber: AnalysisWinningNumber | null =
+        await this.winningNumberReader.findLatestWithWinningNumber();
+      if (!latestWinningNumber) {
+        throw new Error('Not exists any winning number');
+      }
+      const algorithmType = await this.algorithmTypeRepository.findByType(
+        command.type,
+      );
+      if (algorithmType.tier === 'PREMIUM') {
+        throw new BadRequestException(
+          '1회 무료 체험에서는 스탠다드 알고리즘만 이용할 수 있습니다.',
+        );
+      }
+
+      const executed = await AlgorithmExecutor.execute(
+        algorithmType,
+        latestWinningNumber.episode + 1,
+        drawnWinningNumbers.map((winningNumber) => winningNumber.numbers),
+        'guest-trial',
+        command.weights,
+        command.oddCount,
+      );
+      const temperatures = await this.ballStatusReader.getBallTemperatures(
+        executed.getNumberArray(),
+        executed.episode,
+      );
+      executed.analysis = DomainAnalysis.create(
+        executed.getNumberArray(),
+        temperatures,
+      );
+      (executed.analysis as any).temperatures = temperatures;
+      executed.chargedHon = 0;
+      executed.listPriceHon = 0;
+      return executed;
+    }
+
     if (!command.userId) {
       throw new BadRequestException('User ID가 필요합니다.');
     }
