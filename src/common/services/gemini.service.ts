@@ -194,10 +194,37 @@ export interface SaturdayWeatherShortsContext {
 export const SHORTS_LEGAL_DISCLAIMER =
   '[법적 고지 및 면책 조항] 본 영상과 채널에서 제공하는 모든 로또 번호 추천 및 통계 분석은 과거 공공 데이터를 바탕으로 한 단순 참고·엔터테인먼트용 콘텐츠이며, 실제 동행복권 추첨 및 당첨 결과와는 전혀 관계가 없습니다. 로또 추첨은 매 회차 완전한 독립 확률 시행으로 당첨을 보장하지 않으며, 구매 및 선택에 따른 어떠한 금전적·법적 책임도 지지 않습니다.';
 
-export const SHORTS_RETENTION_HOOK_RULES = `[시청 유지율(Retention) 절대 규칙 — 0~2초 이탈 방지]
-- 첫 번째 씬(INTRO)에서 "안녕하세요", "핵또입니다", "반갑습니다" 같은 인사말·자기소개는 절대 금지합니다.
-- 첫 문장은 반드시 15자 이내의 호기심 유발 질문 또는 강렬한 숫자 대비 훅으로 시작해 0.1초 안에 시선을 고정하세요.
-- 각 BODY 씬 나레이션은 최대 2문장(35자 이내)으로 군더더기 없이 속도감 있게 작성하세요.`;
+export const SHORTS_RETENTION_HOOK_RULES = `[시청 유지율(Retention) 절대 규칙 v2 — 0.0초 즉발 훅 · 댓글 유도 · 루프 엔딩]
+- 0.0초 첫 문장: "안녕하세요", "핵또입니다", "제 N회 ~을 공개합니다", "오늘은 ~을 알아보겠습니다" 같은 인사·서론·정보 나열형 시작은 절대 금지합니다.
+- 0.0초 훅은 반드시 22자 이내의 [반전 / 경고 / 손실회피] 중 하나의 심리 트리거 + 구체적 충격 수치(%, 회차, Z-Score) 또는 도발적 질문으로 시작해 1초 안에 스와이프를 멈추게 하세요.
+- 각 BODY 씬 나레이션은 최대 2문장(45자 이내)으로 속도감 있게 작성하고, 군더더기 수식어를 제거하세요.
+- 마지막 BODY 씬에는 시청자가 1초 만에 답할 수 있는 댓글 유도 질문(예: "이번 주 깨질까요, 이어질까요? O/X 댓글로 남겨주세요!")을 필수 포함하세요.
+- 마지막 문장은 아웃트로 이후 0.0초 첫 훅과 자연스럽게 의미·호흡이 이어지는 루프형(Loop) 전환을 의식해 작성하세요.
+- [정책·통계 안전 가드레일] 로또 추첨은 매 회차 완전 독립시행입니다. "당첨 확정", "무조건 나온다", "1등 보장", "필수 구매" 같은 사행성·과장 표현은 절대 금지하고, 객관적 통계 수치(이론 확률·역대 관측 비율·경과 회차)로만 표현하세요.`;
+
+const PROHIBITED_SHORTS_CLAIMS: ReadonlyArray<[RegExp, string]> = [
+  [/당첨\s*확정/g, '통계적 주목 구간'],
+  [
+    /무조건\s*(?:나온다|당첨|터진다|적중)/g,
+    '역대 분포상 관측 빈도가 높았던 흐름',
+  ],
+  [/1등\s*보장/g, '데이터 기반 참고 지표'],
+  [/당첨\s*보장/g, '통계 참고 지표'],
+  [/필수\s*구매/g, '참고 확인'],
+  [/꼭\s*사세요/g, '참고해 보세요'],
+  [/인생\s*역전/g, '통계 흐름 점검'],
+];
+
+/**
+ * Gemini 출력에서 유튜브 사행성·과장 정책 위반 표현을 코드 레벨에서 후처리 차단
+ */
+export function sanitizeShortsRetentionCopy(text: string): string {
+  let sanitized = String(text || '').trim();
+  for (const [pattern, replacement] of PROHIBITED_SHORTS_CLAIMS) {
+    sanitized = sanitized.replace(pattern, replacement);
+  }
+  return sanitized;
+}
 
 export const SHORTS_TITLE_HASHTAGS = '#Shorts #로또 #Hactto';
 
@@ -206,6 +233,7 @@ export const SHORTS_SERIES_LABELS = {
   MON_EVENING_TREND: '핵또 주간 시그널',
   TUE_EVENING_BACKTEST: '핵또 역대 백테스트',
   WED_EVENING_FACTCHECK: '핵또 속설 팩트체크',
+  WED_EVENING_ANOMALY: '핵또 이상 감지 리포트',
   THU_EVENING_SIGNAL: '핵또 AI 알고리즘',
   FRI_RECOMMEND: '핵또 AI 추천',
   FRI_PREMIUM_ANALYSIS: '핵또 PREMIUM 해부',
@@ -1624,11 +1652,11 @@ ${top3DescriptionLines.join('\n')}
   }
 
   /**
-   * 월(MON_EVENING_TREND) · 수(WED_EVENING_FACTCHECK): 퇴근길 데이터 시그널 / 속설 O·X 팩트체크 숏츠 대본 생성
+   * 월(MON_EVENING_TREND) · 수(WED_EVENING_FACTCHECK / WED_EVENING_ANOMALY): 퇴근길 데이터 시그널 / 속설 팩트체크 / 정량 이상 감지 숏츠 대본 생성
    */
   async generateEveningDataShorts(ctx: {
     episode: number;
-    variant: 'TREND' | 'FACTCHECK';
+    variant: 'TREND' | 'FACTCHECK' | 'ANOMALY';
     trend?: {
       latestEpisode: number;
       hotTop5: Array<{ number: number; count: number }>;
@@ -1645,6 +1673,53 @@ ${top3DescriptionLines.join('\n')}
       matchedCount: number;
       totalEpisodes: number;
       evidenceSummary: string;
+    };
+    anomaly?: {
+      targetEpisode: number;
+      latestEpisode: number;
+      totalEpisodes: number;
+      anomalyCount: number;
+      baseRatePercent: number;
+      latestSummary: {
+        episode: number;
+        numbers: number[];
+        severity: 'NORMAL' | 'CAUTION' | 'EXTREME';
+        isAnomaly: boolean;
+        compositeZ: number;
+        anomalyScore: number;
+        tags: Array<{ code: string; label: string; detail: string }>;
+      };
+      cycleStats: {
+        currentGap: number;
+        averageGap: number | null;
+        medianGap: number | null;
+        lastAnomalyEpisode: number | null;
+      };
+      thisWeekProbability: {
+        theoreticalAnomalyPercent: number;
+        theoreticalNormalPercent: number;
+        markovState: 'ANOMALY' | 'NORMAL';
+        markovRatePercent: number;
+        markovCiLowerPercent: number;
+        markovCiUpperPercent: number;
+        markovSampleLabel: string;
+        currentHazardBinLabel: string;
+        hazardRatePercent: number;
+        hazardCiLowerPercent: number;
+        hazardCiUpperPercent: number;
+        hazardSampleLabel: string;
+      };
+      topWatchedTags: Array<{
+        code: string;
+        label: string;
+        criteria: string;
+        theoreticalRate: number;
+        actualRate: number;
+        currentGap: number;
+        averageCycle: number | null;
+        overdueRatio: number;
+      }>;
+      highlightSummary: string;
     };
   }): Promise<ShortsScriptGenerationResult> {
     if (ctx.variant === 'TREND' && ctx.trend) {
@@ -1688,8 +1763,8 @@ ${top3DescriptionLines.join('\n')}
           {
             id: 'ev-trend-hook',
             type: 'INTRO',
-            narration: `제 ${ctx.episode}회 로또 사기 전에 꼭 확인하세요! 최근 10회차에서 가장 뜨거운 번호와 가장 오래 잠든 번호를 공개합니다.`,
-            subtitle: `제 ${ctx.episode}회 주간 번호 시그널 HOT vs COLD`,
+            narration: `${topCold?.droughtRounds ?? 0}주째 전멸한 이 번호, 아직도 모르고 찍으세요?`,
+            subtitle: `${topCold?.droughtRounds ?? 0}주 연속 미출현! ${ctx.episode}회 시그널`,
             minDurationMs: 1500,
             visualData: { phase: 'TREND_HOOK' },
           },
@@ -1744,30 +1819,198 @@ ${SHORTS_RETENTION_HOOK_RULES}
 - 구간별 쏠림: ${(ctx.trend.decadeSummary || []).map((x) => `${x.label}(${x.percent}%)`).join(', ') || '집계 중'}
 - 요약: ${ctx.trend.highlightNote}
 [JSON 스키마 (순수 JSON만)]
-{"title":"35자 이내 호기심 훅","hotNarration":"65자 이내","coldNarration":"65자 이내","decadeNarration":"65자 이내"}
+{"title":"35자 이내 반전·손실회피 호기심 훅","hookNarration":"28자 이내 0.0초 충격 수치/질문 훅","hotNarration":"55자 이내","coldNarration":"55자 이내","decadeNarration":"65자 이내 (마지막에 1초 답변형 댓글 질문 + 0초 훅과 이어지는 루프 문장 포함)"}
 `.trim();
       try {
         const parsed = await this.callGeminiJson<{
           title?: string;
+          hookNarration?: string;
           hotNarration?: string;
           coldNarration?: string;
           decadeNarration?: string;
         }>(prompt);
         if (parsed?.title) {
           fallback.title = formatCuriosityShortsTitle(
-            parsed.title,
+            sanitizeShortsRetentionCopy(parsed.title),
             SHORTS_SERIES_LABELS.MON_EVENING_TREND,
           );
         }
+        if (parsed?.hookNarration)
+          fallback.scenes[0].narration = sanitizeShortsRetentionCopy(
+            parsed.hookNarration,
+          );
         if (parsed?.hotNarration)
-          fallback.scenes[1].narration = parsed.hotNarration;
+          fallback.scenes[1].narration = sanitizeShortsRetentionCopy(
+            parsed.hotNarration,
+          );
         if (parsed?.coldNarration)
-          fallback.scenes[2].narration = parsed.coldNarration;
+          fallback.scenes[2].narration = sanitizeShortsRetentionCopy(
+            parsed.coldNarration,
+          );
+        if (parsed?.decadeNarration)
+          fallback.scenes[3].narration = sanitizeShortsRetentionCopy(
+            parsed.decadeNarration,
+          );
         if (parsed?.decadeNarration)
           fallback.scenes[3].narration = parsed.decadeNarration;
       } catch (err: any) {
         this.logger.warn(
           `MON_EVENING_TREND Gemini skipped: ${err?.message || err}`,
+        );
+      }
+      return fallback;
+    }
+
+    if (ctx.variant === 'ANOMALY' && ctx.anomaly) {
+      const an = ctx.anomaly;
+      const prob = an.thisWeekProbability;
+      const topTag = an.topWatchedTags[0];
+      const latestSeverityKo =
+        an.latestSummary.severity === 'EXTREME'
+          ? '극단 이상'
+          : an.latestSummary.severity === 'CAUTION'
+            ? '주의 구간'
+            : '정상 구간';
+      const latestTagLabels =
+        an.latestSummary.tags
+          .map((t) => `${t.label}(${t.detail})`)
+          .join(', ') || '특이 태그 없음';
+
+      const fallback: ShortsScriptGenerationResult = {
+        title: formatCuriosityShortsTitle(
+          `제 ${an.targetEpisode}회 이상 상태 발생 확률 ${prob.theoreticalAnomalyPercent}%, 지금 경과 ${an.cycleStats.currentGap}주째!`,
+          SHORTS_SERIES_LABELS.WED_EVENING_ANOMALY,
+        ),
+        description: [
+          `제 ${an.targetEpisode}회 대비 로또 정량 이상 감지 리포트 (역대 ${an.totalEpisodes}회차 전수 분석)`,
+          `- 직전 ${an.latestSummary.episode}회 이상 점수: ${an.latestSummary.anomalyScore}점 / Z-Score ${an.latestSummary.compositeZ} (${latestSeverityKo})`,
+          `- 마지막 이상 회차 이후 경과: ${an.cycleStats.currentGap}회 (역대 평균 주기 ${an.cycleStats.averageGap ?? '-'}회)`,
+          `- 독립시행 기준 이상 발생률: ${prob.theoreticalAnomalyPercent}% (정상 구간 확률 ${prob.theoreticalNormalPercent}%)`,
+          `- 현재 구간(${prob.currentHazardBinLabel}) 역대 관측률: ${prob.hazardRatePercent}% (95% CI ${prob.hazardCiLowerPercent}~${prob.hazardCiUpperPercent}%, 표본 ${prob.hazardSampleLabel})`,
+          `- 마코프 전이(${prob.markovState === 'ANOMALY' ? '이상→이상' : '정상→이상'}) 관측률: ${prob.markovRatePercent}% (${prob.markovSampleLabel})`,
+          '',
+          '실시간 이상 감지 대시보드와 무료 AI 분석은 핵또에서 확인하세요: https://hactto.com/anomaly',
+          '',
+          SHORTS_LEGAL_DISCLAIMER,
+          '',
+          `#로또${an.targetEpisode}회 #로또이상감지 #로또통계 #핵또 #hactto #Shorts`,
+        ].join('\n'),
+        tags: [
+          `로또${an.targetEpisode}회`,
+          '로또이상감지',
+          '로또통계',
+          '로또확률',
+          '핵또',
+          'hactto',
+          'Shorts',
+        ],
+        scenes: [
+          {
+            id: 'ev-anom-hook',
+            type: 'INTRO',
+            narration: `이상 회차 안 나온 지 ${an.cycleStats.currentGap}주째! 이번 주 이상 발생 확률은 몇 퍼센트일까요?`,
+            subtitle: `이상 경과 ${an.cycleStats.currentGap}주 · 금주 이상 확률 ${prob.theoreticalAnomalyPercent}%`,
+            minDurationMs: 1500,
+            visualData: { phase: 'ANOMALY_HOOK' },
+          },
+          {
+            id: 'ev-anom-latest',
+            type: 'BODY',
+            narration: `직전 ${an.latestSummary.episode}회는 이상 점수 ${an.latestSummary.anomalyScore}점, Z스코어 ${an.latestSummary.compositeZ}로 ${latestSeverityKo}이었습니다.`,
+            subtitle: `${an.latestSummary.episode}회 이상 점수 ${an.latestSummary.anomalyScore}점 · Z=${an.latestSummary.compositeZ}`,
+            minDurationMs: 1800,
+            visualData: { phase: 'ANOMALY_LATEST' },
+          },
+          {
+            id: 'ev-anom-prob',
+            type: 'BODY',
+            narration: `독립시행 기준 금주 이상 확률은 ${prob.theoreticalAnomalyPercent}%, 현재 ${prob.currentHazardBinLabel} 경과 구간 관측률은 ${prob.hazardRatePercent}%입니다.`,
+            subtitle: `이론 ${prob.theoreticalAnomalyPercent}% vs 현재 구간 관측 ${prob.hazardRatePercent}%`,
+            minDurationMs: 2000,
+            visualData: { phase: 'ANOMALY_PROBABILITY' },
+          },
+          {
+            id: 'ev-anom-watch',
+            type: 'BODY',
+            narration: `${topTag ? `${topTag.label} 패턴은 ${topTag.currentGap}주째 침묵 중입니다. ` : ''}이번 주 이상 패턴 터질까요? 댓글로 O, X 남겨주세요!`,
+            subtitle: `금주 이상 상태 터질까? 댓글로 O / X 투표!`,
+            minDurationMs: 1800,
+            visualData: { phase: 'ANOMALY_WATCH' },
+          },
+          {
+            id: 'scene-outro',
+            type: 'OUTRO',
+            narration: HACTTO_OUTRO_NARRATION,
+            subtitle: HACTTO_OUTRO_SUBTITLE,
+            minDurationMs: 2000,
+            visualData: {
+              phase: 'OUTRO',
+              domain: 'hactto.com',
+              showSubscribeCta: true,
+            },
+          },
+        ],
+      };
+
+      const prompt = `
+당신은 핵또(Hactto) 공식 AI 퀀트 로또 데이터 분석가입니다.
+제 ${an.targetEpisode}회 수요일 18시 '정량 이상 감지 리포트' 숏츠 대본을 JSON으로 작성해 주세요.
+${SHORTS_RETENTION_HOOK_RULES}
+[실데이터 — 절대 왜곡·과장 금지]
+- 대상 회차: 제 ${an.targetEpisode}회 (역대 ${an.totalEpisodes}회차 기준, 이상 회차 ${an.anomalyCount}회)
+- 직전 ${an.latestSummary.episode}회: 이상 점수 ${an.latestSummary.anomalyScore}점 / Z-Score ${an.latestSummary.compositeZ} / 등급 ${latestSeverityKo} / 태그: ${latestTagLabels}
+- 마지막 이상 회차 이후 경과: ${an.cycleStats.currentGap}회 (평균 주기 ${an.cycleStats.averageGap ?? '-'}회)
+- 독립시행 기준 금주 이상 발생률: ${prob.theoreticalAnomalyPercent}% (정상 구간 확률 ${prob.theoreticalNormalPercent}%)
+- 현재 경과 구간(${prob.currentHazardBinLabel}) 역대 관측률(Hazard): ${prob.hazardRatePercent}% (표본 ${prob.hazardSampleLabel})
+- 마코프 전이(${prob.markovState === 'ANOMALY' ? '이상→이상' : '정상→이상'}) 관측률: ${prob.markovRatePercent}% (표본 ${prob.markovSampleLabel})
+- 최장 미발생 이상 태그 TOP 3: ${an.topWatchedTags.map((t) => `${t.label}(${t.currentGap}주 경과/평균 ${t.averageCycle ?? '-'}주)`).join(', ')}
+[JSON 스키마 (순수 JSON만)]
+{
+  "title": "35자 이내 충격 수치 + 반전/경고 호기심 제목 (당첨 보장 표현 금지)",
+  "hookNarration": "28자 이내 0.0초 즉발 충격 수치·질문 훅",
+  "latestNarration": "55자 이내 직전 회차 Z-Score·이상 점수 진단",
+  "probabilityNarration": "65자 이내 독립시행 기준 확률 vs 현재 경과 구간 관측률(Hazard/Markov) 비교",
+  "watchNarration": "65자 이내 주목 이상 태그 1줄 + 1초 답변형 댓글 유도 질문(O/X 등) + 0초 훅과 자연스럽게 이어지는 루프 마무리"
+}
+`.trim();
+
+      try {
+        const parsed = await this.callGeminiJson<{
+          title?: string;
+          hookNarration?: string;
+          latestNarration?: string;
+          probabilityNarration?: string;
+          watchNarration?: string;
+        }>(prompt);
+        if (parsed?.title) {
+          fallback.title = formatCuriosityShortsTitle(
+            sanitizeShortsRetentionCopy(parsed.title),
+            SHORTS_SERIES_LABELS.WED_EVENING_ANOMALY,
+          );
+        }
+        if (parsed?.hookNarration) {
+          fallback.scenes[0].narration = sanitizeShortsRetentionCopy(
+            parsed.hookNarration,
+          );
+        }
+        if (parsed?.latestNarration) {
+          fallback.scenes[1].narration = sanitizeShortsRetentionCopy(
+            parsed.latestNarration,
+          );
+        }
+        if (parsed?.probabilityNarration) {
+          fallback.scenes[2].narration = sanitizeShortsRetentionCopy(
+            parsed.probabilityNarration,
+          );
+        }
+        if (parsed?.watchNarration) {
+          fallback.scenes[3].narration = sanitizeShortsRetentionCopy(
+            parsed.watchNarration,
+          );
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `WED_EVENING_ANOMALY Gemini skipped: ${err?.message || err}`,
         );
       }
       return fallback;

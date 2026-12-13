@@ -114,4 +114,27 @@ describe('EveningShortsDataService', () => {
     });
     expect(fallback.isFallback).toBe(true);
   });
+
+  it('computes quantitative weekly anomaly report with Z-score, Markov, Hazard, and top watched tags', () => {
+    const anomaly = service.computeWeeklyAnomalyData(sampleDraws, 1206);
+
+    expect(anomaly.targetEpisode).toBe(1206);
+    expect(anomaly.latestEpisode).toBe(1205);
+    expect(anomaly.totalEpisodes).toBe(5);
+    // 1201 ([1,2,3,4,5,6]) is an extreme anomaly (LOW_SUM, DECADE_CLUSTER, EXTREME_HIGH_LOW, LOW_AC, CONSECUTIVE_CLUSTER)
+    expect(anomaly.anomalyCount).toBeGreaterThanOrEqual(1);
+    expect(anomaly.baseRatePercent).toBeGreaterThan(0);
+    expect(
+      anomaly.thisWeekProbability.theoreticalAnomalyPercent +
+        anomaly.thisWeekProbability.theoreticalNormalPercent,
+    ).toBeCloseTo(100, 1);
+    expect(anomaly.cycleStats.lastAnomalyEpisode).not.toBeNull();
+    expect(anomaly.topWatchedTags).toHaveLength(3);
+    expect(anomaly.thisWeekProbability.markovSampleLabel).toMatch(
+      /^\d+\/\d+회$/,
+    );
+    expect(anomaly.thisWeekProbability.hazardSampleLabel).toMatch(
+      /^\d+\/\d+회$/,
+    );
+  });
 });
