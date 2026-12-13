@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import {
   DEFAULT_FALLBACK_TTS_VOICE,
   getDefaultTtsVoiceForDayType,
   isChirp3HdVoice,
 } from '../../domain/constants/tts-voices.constants';
+import { ShortsSettingsService } from './shorts-settings.service';
 
 export interface ShortsSceneInput {
   id: string;
@@ -34,6 +35,7 @@ export interface SynthesizedShortsAudioResult {
 export interface SynthesizeScenesOptions {
   voiceName?: string;
   dayType?: string;
+  includeWeeklyIntro?: boolean;
 }
 
 export const HACTTO_WEEKLY_INTRO_ID = 'scene-weekly-intro';
@@ -50,7 +52,7 @@ export const SCENE_GAP_BUFFER_MS = 500;
 export const SHORTS_FPS = 30;
 
 export function isShortsWeeklyIntroEnabled(): boolean {
-  return process.env.ENABLE_SHORTS_WEEKLY_INTRO !== 'false';
+  return process.env.ENABLE_SHORTS_WEEKLY_INTRO === 'true';
 }
 
 const MPEG1_LAYER3_BITRATES = [
@@ -107,6 +109,11 @@ export function normalizeTtsPronunciation(text: string): string {
 export class GoogleTtsService {
   private readonly logger = new Logger(GoogleTtsService.name);
 
+  constructor(
+    @Optional()
+    private readonly shortsSettingsService?: ShortsSettingsService,
+  ) {}
+
   /**
    * 씬(Scene) 단위 Google Cloud TTS 음성 합성 및 프레임 타임라인 산출
    * - 가드레일 1: 각 씬별 MP3 발화 길이를 개별 산출하여 <Sequence from={startFrame} durationInFrames={durationInFrames}>에 정확히 바인딩
@@ -129,7 +136,16 @@ export class GoogleTtsService {
         s.id === HACTTO_WEEKLY_INTRO_ID ||
         s.visualData?.phase === 'WEEKLY_INTRO',
     );
-    if (isShortsWeeklyIntroEnabled() && !hasWeeklyIntro) {
+    let shouldIncludeWeeklyIntro: boolean;
+    if (options?.includeWeeklyIntro !== undefined) {
+      shouldIncludeWeeklyIntro = options.includeWeeklyIntro;
+    } else if (this.shortsSettingsService) {
+      const settings = await this.shortsSettingsService.getSettings();
+      shouldIncludeWeeklyIntro = settings.weeklyIntroEnabled;
+    } else {
+      shouldIncludeWeeklyIntro = isShortsWeeklyIntroEnabled();
+    }
+    if (shouldIncludeWeeklyIntro && !hasWeeklyIntro) {
       normalizedScenes.unshift({
         id: HACTTO_WEEKLY_INTRO_ID,
         type: 'INTRO',

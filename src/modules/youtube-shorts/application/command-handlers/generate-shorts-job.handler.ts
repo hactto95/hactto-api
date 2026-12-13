@@ -135,6 +135,8 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
       result = await this.generateTuesdayEveningBacktestJob(targetEpisode);
     } else if (command.dayType === ShortsDayType.WED_EVENING_FACTCHECK) {
       result = await this.generateWednesdayEveningFactcheckJob(targetEpisode);
+    } else if (command.dayType === ShortsDayType.WED_EVENING_ANOMALY) {
+      result = await this.generateWednesdayEveningAnomalyJob(targetEpisode);
     } else if (command.dayType === ShortsDayType.THU_EVENING_SIGNAL) {
       result = await this.generateThursdayEveningSignalJob(
         targetEpisode,
@@ -1434,6 +1436,63 @@ export class GenerateShortsJobHandler implements ICommandHandler<GenerateShortsJ
         description: script.description,
         tags: JSON.stringify(script.tags),
         topicKey: factcheck.topicKey,
+        manifestJson: JSON.stringify(manifest),
+        totalFrames: ttsResult.totalFrames,
+        scheduledUploadAt,
+      },
+    });
+
+    return { success: true, skipped: false, job };
+  }
+
+  private async generateWednesdayEveningAnomalyJob(episode: number) {
+    const drawRows = await this.loadAllDrawnRows();
+    const anomaly = this.eveningShortsDataService.computeWeeklyAnomalyData(
+      drawRows,
+      episode,
+    );
+
+    const script = await this.geminiService.generateEveningDataShorts({
+      episode,
+      variant: 'ANOMALY',
+      anomaly,
+    });
+
+    const ttsResult = await this.googleTtsService.synthesizeScenes(
+      script.scenes,
+      { dayType: ShortsDayType.WED_EVENING_ANOMALY },
+    );
+
+    const manifest = {
+      version: 1,
+      dayType: ShortsDayType.WED_EVENING_ANOMALY,
+      episode,
+      fps: SHORTS_FPS,
+      width: 1080,
+      height: 1920,
+      totalFrames: ttsResult.totalFrames,
+      title: script.title,
+      ttsVoice: ttsResult.ttsVoice,
+      eveningData: {
+        variant: 'ANOMALY' as const,
+        anomaly,
+      },
+      scenes: ttsResult.scenes,
+    };
+
+    const scheduledUploadAt = this.computeDefaultUploadTime(
+      ShortsDayType.WED_EVENING_ANOMALY,
+    );
+
+    const job = await prisma.youtubeShortsJob.create({
+      data: {
+        episode,
+        dayType: ShortsDayType.WED_EVENING_ANOMALY,
+        status: ShortsJobStatus.READY_FOR_REVIEW,
+        title: script.title,
+        description: script.description,
+        tags: JSON.stringify(script.tags),
+        topicKey: `anomaly-${episode}`,
         manifestJson: JSON.stringify(manifest),
         totalFrames: ttsResult.totalFrames,
         scheduledUploadAt,

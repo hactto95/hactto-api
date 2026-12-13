@@ -64,6 +64,7 @@ export const SHORTS_TTS_VOICE_PRESETS: readonly ShortsTtsVoicePreset[] = [
     recommendedDays: [
       'MON_EVENING_TREND',
       'WED_EVENING_FACTCHECK',
+      'WED_EVENING_ANOMALY',
       'SAT_USER_WINNERS',
     ],
   },
@@ -92,6 +93,7 @@ const DAY_TYPE_DEFAULT_VOICE_MAP: Record<string, string> = {
   TUE_EVENING_BACKTEST: 'ko-KR-Chirp3-HD-Charon',
   WED_TRIVIA: 'ko-KR-Chirp3-HD-Puck',
   WED_EVENING_FACTCHECK: 'ko-KR-Chirp3-HD-Kore',
+  WED_EVENING_ANOMALY: 'ko-KR-Chirp3-HD-Kore',
   THU_TRIVIA: 'ko-KR-Chirp3-HD-Zephyr',
   THU_EVENING_SIGNAL: 'ko-KR-Chirp3-HD-Fenrir',
   FRI_RECOMMEND: 'ko-KR-Chirp3-HD-Fenrir',

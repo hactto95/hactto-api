@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Param,
@@ -27,6 +28,7 @@ import {
   GoogleTtsService,
   SHORTS_FPS,
 } from '../infrastructure/services/google-tts.service';
+import { ShortsSettingsService } from '../infrastructure/services/shorts-settings.service';
 import { SHORTS_LEGAL_DISCLAIMER } from '../../../common/services/gemini.service';
 import { sanitizeTriviaNarrationForTts } from '../domain/constants/lotto-trivia.constants';
 import {
@@ -40,6 +42,14 @@ import {
   injectMorningShortsLink,
 } from '../domain/services/friday-premium-shorts.service';
 
+const ALLOWED_THUMBNAIL_HIGHLIGHT_COLORS = new Set([
+  'yellow',
+  'cyan',
+  'coral',
+  'lime',
+  'amber',
+]);
+
 @ApiTags('- YouTube Shorts Automation')
 @Controller()
 export class YoutubeShortsController {
@@ -48,6 +58,8 @@ export class YoutubeShortsController {
     private readonly dispatcherService: GithubActionsDispatcherService,
     private readonly googleTtsService: GoogleTtsService,
     @Optional() private readonly slackNotifierService?: SlackNotifierService,
+    @Optional()
+    private readonly shortsSettingsService?: ShortsSettingsService,
   ) {}
 
   @ApiOperation({ summary: '[Admin] 화/금/일 YouTube 숏츠 에피소드 목록 조회' })
@@ -106,6 +118,48 @@ export class YoutubeShortsController {
     return {
       success: true,
       data: SHORTS_TTS_VOICE_PRESETS,
+    };
+  }
+
+  @ApiOperation({
+    summary: '[Admin] YouTube 숏츠 런타임 설정 조회 (편성표 인트로 On/Off 등)',
+  })
+  @Admin()
+  @Get('manager/youtube-shorts/settings')
+  async getShortsSettings() {
+    const settings = this.shortsSettingsService
+      ? await this.shortsSettingsService.getSettings()
+      : { weeklyIntroEnabled: false };
+    return {
+      success: true,
+      data: settings,
+    };
+  }
+
+  @ApiOperation({
+    summary: '[Admin] YouTube 숏츠 런타임 설정 변경 (편성표 인트로 On/Off)',
+  })
+  @Admin()
+  @Put('manager/youtube-shorts/settings')
+  async updateShortsSettings(
+    @Body()
+    body: {
+      weeklyIntroEnabled?: boolean;
+    },
+  ) {
+    if (typeof body?.weeklyIntroEnabled !== 'boolean') {
+      throw new BadRequestException(
+        'weeklyIntroEnabled는 boolean 값이어야 합니다.',
+      );
+    }
+    const settings = this.shortsSettingsService
+      ? await this.shortsSettingsService.updateSettings({
+          weeklyIntroEnabled: body.weeklyIntroEnabled,
+        })
+      : { weeklyIntroEnabled: body.weeklyIntroEnabled };
+    return {
+      success: true,
+      data: settings,
     };
   }
 
@@ -197,6 +251,10 @@ export class YoutubeShortsController {
       thumbnail?: {
         headline?: string;
         highlightKeyword?: string;
+        highlights?: Array<{
+          keyword: string;
+          color?: string;
+        }>;
         topBadge?: string;
         subCaption?: string;
       } | null;
@@ -260,7 +318,7 @@ export class YoutubeShortsController {
     if (body.thumbnail === null) {
       delete manifest.thumbnail;
     } else if (body.thumbnail && typeof body.thumbnail === 'object') {
-      const nextThumbnail: Record<string, string> = {};
+      const nextThumbnail: Record<string, any> = {};
       const fields = [
         'headline',
         'highlightKeyword',
@@ -271,6 +329,32 @@ export class YoutubeShortsController {
         const val = body.thumbnail[field];
         if (typeof val === 'string' && val.trim().length > 0) {
           nextThumbnail[field] = val.trim();
+        }
+      }
+      if (Array.isArray(body.thumbnail.highlights)) {
+        const seen = new Set<string>();
+        const cleanedHighlights: Array<{ keyword: string; color?: string }> =
+          [];
+        for (const item of body.thumbnail.highlights) {
+          if (!item || typeof item.keyword !== 'string') continue;
+          const kw = item.keyword.trim();
+          if (!kw) continue;
+          const lower = kw.toLowerCase();
+          if (seen.has(lower)) continue;
+          seen.add(lower);
+          const color =
+            typeof item.color === 'string' &&
+            ALLOWED_THUMBNAIL_HIGHLIGHT_COLORS.has(item.color.trim())
+              ? item.color.trim()
+              : 'yellow';
+          cleanedHighlights.push({ keyword: kw, color });
+          if (cleanedHighlights.length >= 4) break;
+        }
+        if (cleanedHighlights.length > 0) {
+          nextThumbnail.highlights = cleanedHighlights;
+          if (!nextThumbnail.highlightKeyword) {
+            nextThumbnail.highlightKeyword = cleanedHighlights[0].keyword;
+          }
         }
       }
       if (Object.keys(nextThumbnail).length > 0) {

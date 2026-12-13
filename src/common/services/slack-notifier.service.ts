@@ -66,6 +66,7 @@ const SHORTS_DAY_TYPE_LABELS: Record<string, string> = {
   TUE_EVENING_BACKTEST: '화 18:00 극한 조합 백테스트',
   WED_TRIVIA: '수 07:00 세계 복권 퀴즈',
   WED_EVENING_FACTCHECK: '수 18:00 속설 O/X 팩트체크',
+  WED_EVENING_ANOMALY: '수 18:00 정량 이상 감지',
   THU_TRIVIA: '목 07:00 과학·확률 퀴즈',
   THU_EVENING_SIGNAL: '목 18:00 AI 알고리즘 예고',
   FRI_RECOMMEND: '금 07:00 AI 5조합 추천',

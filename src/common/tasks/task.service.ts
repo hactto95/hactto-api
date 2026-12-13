@@ -857,7 +857,7 @@ export class TaskService {
   }
 
   @Cron(HacttoCronExpression.WEDNESDAY_AT_9AM, {
-    name: '숏츠 생성: 수 18:00 속설 O/X 팩트체크 (수 09:00)',
+    name: '숏츠 생성: 수 18:00 정량 이상 감지 (수 09:00)',
     timeZone: 'Asia/Seoul',
   })
   async generateWednesdayEveningFactcheckShorts() {
@@ -868,19 +868,19 @@ export class TaskService {
       return;
     }
     this.logger.debug(
-      '🎬 Triggering Wednesday 09:00 KST -> 18:00 Myth Factcheck Shorts generation...',
+      '🎬 Triggering Wednesday 09:00 KST -> 18:00 Quantitative Anomaly Detection Shorts generation...',
     );
     try {
       await this.commandBus.execute(
-        new GenerateShortsJobCommand(ShortsDayType.WED_EVENING_FACTCHECK),
+        new GenerateShortsJobCommand(ShortsDayType.WED_EVENING_ANOMALY),
       );
     } catch (error: any) {
       this.logger.error(
-        'Failed to generate Wednesday Evening Factcheck Shorts:',
+        'Failed to generate Wednesday Evening Anomaly Shorts:',
         error,
       );
       void this.slackNotifierService?.notifyShortsGenerationFailed({
-        dayType: ShortsDayType.WED_EVENING_FACTCHECK,
+        dayType: ShortsDayType.WED_EVENING_ANOMALY,
         errorMessage: error?.message || String(error),
       });
     }
