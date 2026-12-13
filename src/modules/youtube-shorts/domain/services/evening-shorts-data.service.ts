@@ -83,6 +83,151 @@ export interface AlgorithmSignalData {
   nextPatternTeaser: string;
 }
 
+export type ShortsAnomalyTagCode =
+  | 'HIGH_SUM'
+  | 'LOW_SUM'
+  | 'DECADE_CLUSTER'
+  | 'EXTREME_HIGH_LOW'
+  | 'EXTREME_ODD_EVEN'
+  | 'LOW_AC'
+  | 'CONSECUTIVE_CLUSTER';
+
+export type ShortsAnomalySeverity = 'NORMAL' | 'CAUTION' | 'EXTREME';
+
+export interface WeeklyAnomalyTagWatchItem {
+  code: ShortsAnomalyTagCode;
+  label: string;
+  criteria: string;
+  theoreticalRate: number;
+  actualRate: number;
+  currentGap: number;
+  averageCycle: number | null;
+  overdueRatio: number;
+}
+
+export interface WeeklyAnomalyData {
+  targetEpisode: number;
+  latestEpisode: number;
+  totalEpisodes: number;
+  anomalyCount: number;
+  cautionCount: number;
+  baseRatePercent: number;
+  latestSummary: {
+    episode: number;
+    numbers: number[];
+    severity: ShortsAnomalySeverity;
+    isAnomaly: boolean;
+    compositeZ: number;
+    anomalyScore: number;
+    tags: Array<{ code: ShortsAnomalyTagCode; label: string; detail: string }>;
+  };
+  cycleStats: {
+    currentGap: number;
+    averageGap: number | null;
+    medianGap: number | null;
+    lastAnomalyEpisode: number | null;
+  };
+  thisWeekProbability: {
+    /** 독립시행 기준 역대 이상 발생 기본률(%) */
+    theoreticalAnomalyPercent: number;
+    /** 독립시행 기준 정상 구간 회귀/유지 확률(%) */
+    theoreticalNormalPercent: number;
+    markovState: 'ANOMALY' | 'NORMAL';
+    markovRatePercent: number;
+    markovCiLowerPercent: number;
+    markovCiUpperPercent: number;
+    markovSampleLabel: string;
+    currentHazardBinLabel: string;
+    hazardRatePercent: number;
+    hazardCiLowerPercent: number;
+    hazardCiUpperPercent: number;
+    hazardSampleLabel: string;
+  };
+  topWatchedTags: WeeklyAnomalyTagWatchItem[];
+  highlightSummary: string;
+}
+
+const ANOMALY_THEORETICAL_PARAMS = {
+  sum: { mean: 138, std: 31.14 },
+  highLowDiff: { mean: 1.87, std: 1.46 },
+  oddEvenDiff: { mean: 1.87, std: 1.46 },
+  decadeHhi: { mean: 0.289, std: 0.088 },
+  ac: { mean: 7.75, std: 1.62 },
+} as const;
+
+const ANOMALY_TAG_CATALOG: ReadonlyArray<{
+  code: ShortsAnomalyTagCode;
+  label: string;
+  criteria: string;
+  theoreticalRate: number;
+}> = [
+  {
+    code: 'HIGH_SUM',
+    label: '초고합계',
+    criteria: '총합 ≥ 180',
+    theoreticalRate: 9.2,
+  },
+  {
+    code: 'LOW_SUM',
+    label: '초저합계',
+    criteria: '총합 ≤ 95',
+    theoreticalRate: 9.2,
+  },
+  {
+    code: 'DECADE_CLUSTER',
+    label: '번호대 편중',
+    criteria: '단일 구간 ≥ 4개 또는 빈 구간 ≥ 2 & 최대 ≥ 3',
+    theoreticalRate: 13.8,
+  },
+  {
+    code: 'EXTREME_HIGH_LOW',
+    label: '극단 고저비',
+    criteria: '고저비 6:0 또는 0:6',
+    theoreticalRate: 2.9,
+  },
+  {
+    code: 'EXTREME_ODD_EVEN',
+    label: '극단 홀짝비',
+    criteria: '홀짝비 6:0 또는 0:6',
+    theoreticalRate: 2.7,
+  },
+  {
+    code: 'LOW_AC',
+    label: '저복잡도(저AC)',
+    criteria: 'AC ≤ 4',
+    theoreticalRate: 6.8,
+  },
+  {
+    code: 'CONSECUTIVE_CLUSTER',
+    label: '연번 밀집',
+    criteria: '3연번 이상 또는 연번쌍 ≥ 2개',
+    theoreticalRate: 6.9,
+  },
+];
+
+function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+function wilsonCI(successes: number, total: number, z = 1.96) {
+  if (total <= 0) {
+    return { rate: 0, lower: 0, upper: 0 };
+  }
+  const clamped = Math.max(0, Math.min(successes, total));
+  const p = clamped / total;
+  const z2 = z * z;
+  const denom = 1 + z2 / total;
+  const center = (p + z2 / (2 * total)) / denom;
+  const margin =
+    (z * Math.sqrt((p * (1 - p)) / total + z2 / (4 * total * total))) / denom;
+  return {
+    rate: roundTo(p * 100, 1),
+    lower: roundTo(Math.max(0, center - margin) * 100, 1),
+    upper: roundTo(Math.min(1, center + margin) * 100, 1),
+  };
+}
+
 const PRIMES_UP_TO_45 = new Set([
   2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43,
 ]);
@@ -499,6 +644,413 @@ export class EveningShortsDataService {
       matchCount: best.matchCount,
       isFallback: false,
       nextPatternTeaser,
+    };
+  }
+
+  /**
+   * 수요일 18:00 정량 이상 감지(WED_EVENING_ANOMALY) 리포트 계산
+   * - Hactto 웹 대시보드(/anomaly)의 anomalyAnalysis.ts와 동일한 이론 모수·7대 이상 태그·Wilson CI·Markov·Hazard 기준 적용
+   */
+  computeWeeklyAnomalyData(
+    drawRows: HistoricalDrawRow[],
+    targetEpisode: number,
+  ): WeeklyAnomalyData {
+    const sortedAsc = [...drawRows]
+      .filter((r) => Array.isArray(r.numbers) && r.numbers.length >= 6)
+      .sort((a, b) => a.episode - b.episode);
+
+    if (sortedAsc.length === 0) {
+      return {
+        targetEpisode,
+        latestEpisode: Math.max(1, targetEpisode - 1),
+        totalEpisodes: 0,
+        anomalyCount: 0,
+        cautionCount: 0,
+        baseRatePercent: 0,
+        latestSummary: {
+          episode: Math.max(1, targetEpisode - 1),
+          numbers: [],
+          severity: 'NORMAL',
+          isAnomaly: false,
+          compositeZ: 0,
+          anomalyScore: 0,
+          tags: [],
+        },
+        cycleStats: {
+          currentGap: 0,
+          averageGap: null,
+          medianGap: null,
+          lastAnomalyEpisode: null,
+        },
+        thisWeekProbability: {
+          theoreticalAnomalyPercent: 0,
+          theoreticalNormalPercent: 100,
+          markovState: 'NORMAL',
+          markovRatePercent: 0,
+          markovCiLowerPercent: 0,
+          markovCiUpperPercent: 0,
+          markovSampleLabel: '0/0회',
+          currentHazardBinLabel: '0~2회',
+          hazardRatePercent: 0,
+          hazardCiLowerPercent: 0,
+          hazardCiUpperPercent: 0,
+          hazardSampleLabel: '0/0회',
+        },
+        topWatchedTags: [],
+        highlightSummary: '역대 당첨 데이터 집계 중입니다.',
+      };
+    }
+
+    const tagLabelMap = new Map(
+      ANOMALY_TAG_CATALOG.map((t) => [t.code, t.label] as const),
+    );
+
+    const analyzed = sortedAsc.map((row) => {
+      const main = row.numbers
+        .slice(0, 6)
+        .slice()
+        .sort((a, b) => a - b);
+      const sum = main.reduce((acc, n) => acc + n, 0);
+      const low = main.filter((n) => n <= 22).length;
+      const high = 6 - low;
+      const odd = main.filter((n) => n % 2 === 1).length;
+      const even = 6 - odd;
+      const ac = computeAcValue(main);
+      const decadeCounts: [number, number, number, number, number] = [
+        main.filter((n) => n <= 9).length,
+        main.filter((n) => n >= 10 && n <= 19).length,
+        main.filter((n) => n >= 20 && n <= 29).length,
+        main.filter((n) => n >= 30 && n <= 39).length,
+        main.filter((n) => n >= 40).length,
+      ];
+      const maxDecade = Math.max(...decadeCounts);
+      const emptyDecades = decadeCounts.filter((c) => c === 0).length;
+      const decadeHhi = roundTo(
+        decadeCounts.reduce((acc, c) => acc + (c / 6) ** 2, 0),
+        4,
+      );
+
+      let maxRunLen = 1;
+      let consecutiveGroups = 0;
+      let runLen = 1;
+      for (let i = 1; i < main.length; i++) {
+        if (main[i] === main[i - 1] + 1) {
+          runLen += 1;
+        } else {
+          if (runLen >= 2) {
+            consecutiveGroups += 1;
+            maxRunLen = Math.max(maxRunLen, runLen);
+          }
+          runLen = 1;
+        }
+      }
+      if (runLen >= 2) {
+        consecutiveGroups += 1;
+        maxRunLen = Math.max(maxRunLen, runLen);
+      }
+
+      const zSum =
+        (sum - ANOMALY_THEORETICAL_PARAMS.sum.mean) /
+        ANOMALY_THEORETICAL_PARAMS.sum.std;
+      const zHighLow =
+        (Math.abs(high - low) - ANOMALY_THEORETICAL_PARAMS.highLowDiff.mean) /
+        ANOMALY_THEORETICAL_PARAMS.highLowDiff.std;
+      const zOddEven =
+        (Math.abs(odd - even) - ANOMALY_THEORETICAL_PARAMS.oddEvenDiff.mean) /
+        ANOMALY_THEORETICAL_PARAMS.oddEvenDiff.std;
+      const zDecadeHhi =
+        (decadeHhi - ANOMALY_THEORETICAL_PARAMS.decadeHhi.mean) /
+        ANOMALY_THEORETICAL_PARAMS.decadeHhi.std;
+      const zAc =
+        (ac - ANOMALY_THEORETICAL_PARAMS.ac.mean) /
+        ANOMALY_THEORETICAL_PARAMS.ac.std;
+
+      const gMagnitude = Math.max(Math.abs(zSum), Math.abs(zHighLow));
+      const gParity = Math.abs(zOddEven);
+      const gSpatialSpread = Math.abs(zDecadeHhi);
+      const gSpacingComplexity = Math.max(0, -zAc);
+
+      const compositeZ = roundTo(
+        Math.sqrt(
+          (gMagnitude ** 2 +
+            gParity ** 2 +
+            gSpatialSpread ** 2 +
+            gSpacingComplexity ** 2) /
+            4,
+        ),
+        2,
+      );
+
+      const tags: Array<{
+        code: ShortsAnomalyTagCode;
+        label: string;
+        detail: string;
+      }> = [];
+      if (sum >= 180) {
+        tags.push({
+          code: 'HIGH_SUM',
+          label: tagLabelMap.get('HIGH_SUM')!,
+          detail: `총합 ${sum}`,
+        });
+      }
+      if (sum <= 95) {
+        tags.push({
+          code: 'LOW_SUM',
+          label: tagLabelMap.get('LOW_SUM')!,
+          detail: `총합 ${sum}`,
+        });
+      }
+      if (maxDecade >= 4 || (emptyDecades >= 2 && maxDecade >= 3)) {
+        tags.push({
+          code: 'DECADE_CLUSTER',
+          label: tagLabelMap.get('DECADE_CLUSTER')!,
+          detail: `최대 ${maxDecade}개 · 빈구간 ${emptyDecades}`,
+        });
+      }
+      if (low === 6 || high === 6) {
+        tags.push({
+          code: 'EXTREME_HIGH_LOW',
+          label: tagLabelMap.get('EXTREME_HIGH_LOW')!,
+          detail: `고저 ${low}:${high}`,
+        });
+      }
+      if (odd === 6 || even === 6) {
+        tags.push({
+          code: 'EXTREME_ODD_EVEN',
+          label: tagLabelMap.get('EXTREME_ODD_EVEN')!,
+          detail: `홀짝 ${odd}:${even}`,
+        });
+      }
+      if (ac <= 4) {
+        tags.push({
+          code: 'LOW_AC',
+          label: tagLabelMap.get('LOW_AC')!,
+          detail: `AC ${ac}`,
+        });
+      }
+      if (maxRunLen >= 3 || consecutiveGroups >= 2) {
+        tags.push({
+          code: 'CONSECUTIVE_CLUSTER',
+          label: tagLabelMap.get('CONSECUTIVE_CLUSTER')!,
+          detail:
+            maxRunLen >= 3 ? `${maxRunLen}연번` : `연번 ${consecutiveGroups}쌍`,
+        });
+      }
+
+      const baseScore = (compositeZ / 2.8) * 100;
+      const tagBoost =
+        tags.length >= 2 ? (tags.length - 1) * 12 : tags.length === 1 ? 6 : 0;
+      const anomalyScore = Math.min(
+        100,
+        Math.max(0, Math.round(baseScore + tagBoost)),
+      );
+
+      let severity: ShortsAnomalySeverity = 'NORMAL';
+      if (tags.length >= 2 || compositeZ >= 2.2) {
+        severity = 'EXTREME';
+      } else if (tags.length === 1 || compositeZ >= 1.7) {
+        severity = 'CAUTION';
+      }
+      const isAnomaly = tags.length >= 2 || compositeZ >= 2.0;
+
+      return {
+        episode: row.episode,
+        numbers: main,
+        severity,
+        isAnomaly,
+        compositeZ,
+        anomalyScore,
+        tags,
+      };
+    });
+
+    const totalEpisodes = analyzed.length;
+    const latest = analyzed[totalEpisodes - 1];
+    const anomalyEpisodes = analyzed.filter((e) => e.isAnomaly);
+    const anomalyCount = anomalyEpisodes.length;
+    const cautionCount = analyzed.filter(
+      (e) => e.severity === 'CAUTION',
+    ).length;
+    const baseRatePercent = roundTo((anomalyCount / totalEpisodes) * 100, 1);
+
+    const gaps: number[] = [];
+    for (let i = 1; i < anomalyEpisodes.length; i++) {
+      gaps.push(anomalyEpisodes[i].episode - anomalyEpisodes[i - 1].episode);
+    }
+    const sortedGaps = [...gaps].sort((a, b) => a - b);
+    const averageGap =
+      gaps.length > 0
+        ? roundTo(gaps.reduce((a, b) => a + b, 0) / gaps.length, 1)
+        : null;
+    const medianGap =
+      sortedGaps.length === 0
+        ? null
+        : sortedGaps.length % 2 === 1
+          ? sortedGaps[Math.floor(sortedGaps.length / 2)]
+          : roundTo(
+              (sortedGaps[sortedGaps.length / 2 - 1] +
+                sortedGaps[sortedGaps.length / 2]) /
+                2,
+              1,
+            );
+    const lastAnomalyEpisode =
+      anomalyEpisodes.length > 0
+        ? anomalyEpisodes[anomalyEpisodes.length - 1].episode
+        : null;
+    const currentGap =
+      lastAnomalyEpisode !== null ? latest.episode - lastAnomalyEpisode : 0;
+
+    // Markov transitions
+    let anomToAnom = 0;
+    let anomTotal = 0;
+    let normToAnom = 0;
+    let normTotal = 0;
+    for (let i = 1; i < analyzed.length; i++) {
+      if (analyzed[i - 1].isAnomaly) {
+        anomTotal += 1;
+        if (analyzed[i].isAnomaly) anomToAnom += 1;
+      } else {
+        normTotal += 1;
+        if (analyzed[i].isAnomaly) normToAnom += 1;
+      }
+    }
+    const markovState: 'ANOMALY' | 'NORMAL' = latest.isAnomaly
+      ? 'ANOMALY'
+      : 'NORMAL';
+    const markovSuccesses = markovState === 'ANOMALY' ? anomToAnom : normToAnom;
+    const markovDenom = markovState === 'ANOMALY' ? anomTotal : normTotal;
+    const markovCi = wilsonCI(markovSuccesses, markovDenom);
+
+    // Adaptive Hazard bins (matching anomalyAnalysis.ts)
+    const bins: Array<{
+      label: string;
+      minGap: number;
+      maxGap: number | null;
+      count: number;
+      total: number;
+    }> = [
+      { label: '0~2회', minGap: 0, maxGap: 2, count: 0, total: 0 },
+      { label: '3~5회', minGap: 3, maxGap: 5, count: 0, total: 0 },
+      { label: '6~9회', minGap: 6, maxGap: 9, count: 0, total: 0 },
+      { label: '10회+', minGap: 10, maxGap: null, count: 0, total: 0 },
+    ];
+    let lastAnomIdx = -1;
+    for (let i = 0; i < analyzed.length; i++) {
+      if (lastAnomIdx >= 0) {
+        const elapsedBefore = i - lastAnomIdx - 1;
+        const target = bins.find(
+          (b) =>
+            elapsedBefore >= b.minGap &&
+            (b.maxGap === null || elapsedBefore <= b.maxGap),
+        );
+        if (target) {
+          target.total += 1;
+          if (analyzed[i].isAnomaly) target.count += 1;
+        }
+      }
+      if (analyzed[i].isAnomaly) lastAnomIdx = i;
+    }
+    while (bins.length > 1 && bins[bins.length - 1].total < 15) {
+      const tail = bins.pop()!;
+      const prev = bins[bins.length - 1];
+      prev.count += tail.count;
+      prev.total += tail.total;
+      prev.maxGap = null;
+      prev.label = `${prev.minGap}회+`;
+    }
+    const currentBin =
+      bins.find(
+        (b) =>
+          currentGap >= b.minGap &&
+          (b.maxGap === null || currentGap <= b.maxGap),
+      ) || bins[0];
+    const hazardCi = wilsonCI(currentBin.count, currentBin.total);
+
+    // Top 3 watched anomaly tags sorted by overdue ratio (currentGap / averageCycle)
+    const tagWatchList: WeeklyAnomalyTagWatchItem[] = ANOMALY_TAG_CATALOG.map(
+      (meta) => {
+        const matched = analyzed.filter((e) =>
+          e.tags.some((t) => t.code === meta.code),
+        );
+        const count = matched.length;
+        const actualRate = roundTo((count / totalEpisodes) * 100, 1);
+        let avgCycle: number | null = null;
+        if (matched.length >= 2) {
+          let sumGap = 0;
+          for (let i = 1; i < matched.length; i++) {
+            sumGap += matched[i].episode - matched[i - 1].episode;
+          }
+          avgCycle = roundTo(sumGap / (matched.length - 1), 1);
+        }
+        const lastEp =
+          matched.length > 0 ? matched[matched.length - 1].episode : null;
+        const tagGap =
+          lastEp !== null ? latest.episode - lastEp : totalEpisodes;
+        const overdueRatio =
+          avgCycle && avgCycle > 0 ? roundTo(tagGap / avgCycle, 2) : 0;
+
+        return {
+          code: meta.code,
+          label: meta.label,
+          criteria: meta.criteria,
+          theoreticalRate: meta.theoreticalRate,
+          actualRate,
+          currentGap: tagGap,
+          averageCycle: avgCycle,
+          overdueRatio,
+        };
+      },
+    )
+      .sort(
+        (a, b) =>
+          b.overdueRatio - a.overdueRatio || b.currentGap - a.currentGap,
+      )
+      .slice(0, 3);
+
+    const theoreticalNormalPercent = roundTo(
+      Math.max(0, 100 - baseRatePercent),
+      1,
+    );
+    const highlightSummary = `역대 이상 발생률 ${baseRatePercent}% · 마지막 이상 이후 ${currentGap}회 경과(평균 주기 ${averageGap ?? '-'}회) · 현재 구간(${currentBin.label}) 관측률 ${hazardCi.rate}%`;
+
+    return {
+      targetEpisode,
+      latestEpisode: latest.episode,
+      totalEpisodes,
+      anomalyCount,
+      cautionCount,
+      baseRatePercent,
+      latestSummary: {
+        episode: latest.episode,
+        numbers: latest.numbers,
+        severity: latest.severity,
+        isAnomaly: latest.isAnomaly,
+        compositeZ: latest.compositeZ,
+        anomalyScore: latest.anomalyScore,
+        tags: latest.tags,
+      },
+      cycleStats: {
+        currentGap,
+        averageGap,
+        medianGap,
+        lastAnomalyEpisode,
+      },
+      thisWeekProbability: {
+        theoreticalAnomalyPercent: baseRatePercent,
+        theoreticalNormalPercent,
+        markovState,
+        markovRatePercent: markovCi.rate,
+        markovCiLowerPercent: markovCi.lower,
+        markovCiUpperPercent: markovCi.upper,
+        markovSampleLabel: `${markovSuccesses}/${markovDenom}회`,
+        currentHazardBinLabel: currentBin.label,
+        hazardRatePercent: hazardCi.rate,
+        hazardCiLowerPercent: hazardCi.lower,
+        hazardCiUpperPercent: hazardCi.upper,
+        hazardSampleLabel: `${currentBin.count}/${currentBin.total}회`,
+      },
+      topWatchedTags: tagWatchList,
+      highlightSummary,
     };
   }
 }

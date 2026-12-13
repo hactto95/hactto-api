@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
 import { YoutubeShortsController } from './presentation/youtube-shorts.controller';
 import { GoogleTtsService } from './infrastructure/services/google-tts.service';
+import { ShortsSettingsService } from './infrastructure/services/shorts-settings.service';
 import { GithubActionsDispatcherService } from './infrastructure/services/github-actions-dispatcher.service';
 import { KmaWeatherService } from './infrastructure/services/kma-weather.service';
 import { EveningShortsDataService } from './domain/services/evening-shorts-data.service';
@@ -14,6 +15,7 @@ import { GenerateShortsJobHandler } from './application/command-handlers/generat
   controllers: [YoutubeShortsController],
   providers: [
     GoogleTtsService,
+    ShortsSettingsService,
     GithubActionsDispatcherService,
     KmaWeatherService,
     EveningShortsDataService,
@@ -23,6 +25,7 @@ import { GenerateShortsJobHandler } from './application/command-handlers/generat
   ],
   exports: [
     GoogleTtsService,
+    ShortsSettingsService,
     GithubActionsDispatcherService,
     KmaWeatherService,
     EveningShortsDataService,

@@ -147,23 +147,26 @@ describe('GoogleTtsService', () => {
   });
 
   it('prepends the 1.2s silent weekly intro and appends the 2.0s promo outro with deterministic frame offsets', async () => {
-    const result = await service.synthesizeScenes([
-      {
-        id: 'tue-intro',
-        type: 'INTRO',
-        narration:
-          '로또 1회차 1등 당첨자는 과연 몇 명이었을까요? 정답은 잠시 후 공개됩니다!',
-        subtitle: '로또 1회차 1등 당첨자는 몇 명?',
-        visualData: { phase: 'QUESTION' },
-      },
-      {
-        id: 'scene-2',
-        type: 'BODY',
-        narration:
-          '정답은 놀랍게도 0명이었습니다! 당시 판매량이 적어 당첨금이 2회차로 이월되었습니다.',
-        subtitle: '정답은 0명! 당첨금 2회차 이월',
-      },
-    ]);
+    const result = await service.synthesizeScenes(
+      [
+        {
+          id: 'tue-intro',
+          type: 'INTRO',
+          narration:
+            '로또 1회차 1등 당첨자는 과연 몇 명이었을까요? 정답은 잠시 후 공개됩니다!',
+          subtitle: '로또 1회차 1등 당첨자는 몇 명?',
+          visualData: { phase: 'QUESTION' },
+        },
+        {
+          id: 'scene-2',
+          type: 'BODY',
+          narration:
+            '정답은 놀랍게도 0명이었습니다! 당시 판매량이 적어 당첨금이 2회차로 이월되었습니다.',
+          subtitle: '정답은 0명! 당첨금 2회차 이월',
+        },
+      ],
+      { includeWeeklyIntro: true },
+    );
 
     expect(result.scenes).toHaveLength(4);
 
@@ -208,8 +211,8 @@ describe('GoogleTtsService', () => {
     );
   });
 
-  it('skips weekly intro when ENABLE_SHORTS_WEEKLY_INTRO kill switch is set to false', async () => {
-    process.env.ENABLE_SHORTS_WEEKLY_INTRO = 'false';
+  it('skips weekly intro by default (0.0s hook start) when neither env nor runtime toggle enables it', async () => {
+    delete process.env.ENABLE_SHORTS_WEEKLY_INTRO;
     const result = await service.synthesizeScenes([
       {
         id: 'body-1',

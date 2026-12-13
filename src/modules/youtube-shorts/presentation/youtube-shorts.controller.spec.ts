@@ -210,6 +210,10 @@ describe('YoutubeShortsController (Voice Presets & TOCTOU Re-synthesis)', () => 
       thumbnail: {
         headline: '1등 번호의\n숨겨진 패턴',
         highlightKeyword: '숨겨진 패턴',
+        highlights: [
+          { keyword: '1등 번호', color: 'cyan' },
+          { keyword: '숨겨진 패턴', color: 'coral' },
+        ],
         topBadge: '충격 분석',
       },
     });
@@ -217,6 +221,10 @@ describe('YoutubeShortsController (Voice Presets & TOCTOU Re-synthesis)', () => 
     expect(saved.data.manifest.thumbnail).toEqual({
       headline: '1등 번호의\n숨겨진 패턴',
       highlightKeyword: '숨겨진 패턴',
+      highlights: [
+        { keyword: '1등 번호', color: 'cyan' },
+        { keyword: '숨겨진 패턴', color: 'coral' },
+      ],
       topBadge: '충격 분석',
     });
 
@@ -224,6 +232,18 @@ describe('YoutubeShortsController (Voice Presets & TOCTOU Re-synthesis)', () => 
       thumbnail: null,
     });
     expect(cleared.data.manifest.thumbnail).toBeUndefined();
+  });
+
+  it('gets and updates YouTube Shorts runtime settings (weeklyIntroEnabled)', async () => {
+    const initial = await controller.getShortsSettings();
+    expect(initial.success).toBe(true);
+    expect(initial.data.weeklyIntroEnabled).toBe(false);
+
+    const updated = await controller.updateShortsSettings({
+      weeklyIntroEnabled: true,
+    });
+    expect(updated.success).toBe(true);
+    expect(updated.data.weeklyIntroEnabled).toBe(true);
   });
 
   it('delegates thumbnail replace request to dispatcherService.dispatchThumbnailReplace', async () => {
