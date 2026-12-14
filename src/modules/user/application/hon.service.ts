@@ -186,18 +186,6 @@ export class HonService {
     }
   }
 
-  async countFeatureUsageSince(
-    userId: string,
-    featureCode: string,
-    since?: Date,
-  ): Promise<number> {
-    return this.honRepository.countUserEventsByFeatureCode(
-      userId,
-      featureCode,
-      since,
-    );
-  }
-
   async deductHon(
     userId: string,
     amount: number,

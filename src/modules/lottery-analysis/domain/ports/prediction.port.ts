@@ -23,7 +23,6 @@ export interface IPredictionRepository {
     episode: number,
   ): Promise<DomainPrediction | null>;
   count(): Promise<number>;
-  countUserPremiumPredictions(userId: string, since?: Date): Promise<number>;
   findAllSystemPredictions(): Promise<DomainPrediction[]>;
   findSystemPredictionKeys(): Promise<
     { episode: number; algorithmType: string }[]

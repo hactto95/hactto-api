@@ -8,6 +8,8 @@ import { WeightsCommand } from './executor/commands/weights-command';
 import { WeightsType } from '../enums/weights-type';
 import { PremiumCommand } from './executor/commands/premium-command';
 import { PremiumType } from '../enums/premium-type';
+import { UltraPremiumCommand } from './executor/commands/ultra-premium-command';
+import { UltraPremiumType } from '../enums/ultra-premium-type';
 import { PremiumInsight } from '../strategies/premium/core/premium-types';
 import { DomainPrediction } from '../aggregates/prediction.entity';
 import { DomainAlgorithm } from '../aggregates/algorithm.entity';
@@ -32,7 +34,15 @@ export class AlgorithmExecutor {
     const parts = algorithm.type.split('_');
     const suffix = parts[parts.length - 1];
 
-    if (suffix === 'PREMIUM') {
+    if (algorithm.type.endsWith('_ULTRA_PREMIUM')) {
+      const ultraCommand = new UltraPremiumCommand(
+        algorithm.type as UltraPremiumType,
+        data,
+      );
+      const ultraResult = await ultraCommand.executeWithInsight();
+      result = ultraResult.numbers;
+      insight = ultraResult.insight;
+    } else if (suffix === 'PREMIUM') {
       const premiumCommand = new PremiumCommand(
         algorithm.type as PremiumType,
         data,

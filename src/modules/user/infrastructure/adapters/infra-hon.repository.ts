@@ -97,19 +97,4 @@ export class InfraHonRepository implements IHonRepository {
       orderBy: { createdAt: 'desc' },
     });
   }
-
-  async countUserEventsByFeatureCode(
-    userId: string,
-    featureCode: string,
-    since?: Date,
-  ): Promise<number> {
-    return prisma.honEvent.count({
-      where: {
-        userId,
-        type: 'DEDUCT',
-        featureCode,
-        ...(since ? { createdAt: { gte: since } } : {}),
-      },
-    });
-  }
 }

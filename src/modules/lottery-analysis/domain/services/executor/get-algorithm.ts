@@ -6,6 +6,8 @@ import { BalanceType } from '../../enums/balance-type';
 import { BalanceComplexityMap } from '../../constants/balance-complexity-map';
 import { PremiumType } from '../../enums/premium-type';
 import { PremiumComplexityMap } from '../../constants/premium-complexity-map';
+import { UltraPremiumType } from '../../enums/ultra-premium-type';
+import { UltraPremiumComplexityMap } from '../../constants/ultra-premium-complexity-map';
 import { AlgorithmTier } from '../../constants/algorithm-metadata';
 
 export function getAlgorithm(): {
@@ -31,6 +33,12 @@ export function getAlgorithm(): {
     complexity: BalanceComplexityMap[type].complexity,
     tier: 'STANDARD' as AlgorithmTier,
   }));
+  const ultraPremiumTypes: UltraPremiumType[] = Object.values(UltraPremiumType);
+  const ultraPremiumTypesData = ultraPremiumTypes.map((type) => ({
+    type,
+    complexity: UltraPremiumComplexityMap[type].complexity,
+    tier: 'ULTRA_PREMIUM' as AlgorithmTier,
+  }));
   const premiumTypes: PremiumType[] = Object.values(PremiumType);
   const premiumTypesData = premiumTypes.map((type) => ({
     type,
@@ -39,6 +47,7 @@ export function getAlgorithm(): {
   }));
 
   return [
+    ...ultraPremiumTypesData,
     ...premiumTypesData,
     ...weightsTypesData,
     ...frequencyTypesData,

@@ -60,7 +60,7 @@ export class GeneratePredictionHandler implements ICommandHandler<GeneratePredic
       const algorithmType = await this.algorithmTypeRepository.findByType(
         command.type,
       );
-      if (algorithmType.tier === 'PREMIUM') {
+      if (algorithmType.isAnyPremium()) {
         throw new BadRequestException(
           '1회 무료 체험에서는 스탠다드 알고리즘만 이용할 수 있습니다.',
         );

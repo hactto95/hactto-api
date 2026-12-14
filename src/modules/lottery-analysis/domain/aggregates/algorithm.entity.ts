@@ -13,8 +13,19 @@ export class DomainAlgorithm extends AggregateRoot {
     super();
   }
 
+  isUltraPremium(): boolean {
+    return (
+      this.tier === 'ULTRA_PREMIUM' || this.type.endsWith('_ULTRA_PREMIUM')
+    );
+  }
+
   isPremium(): boolean {
+    if (this.isUltraPremium()) return false;
     return this.tier === 'PREMIUM' || this.type.endsWith('_PREMIUM');
+  }
+
+  isAnyPremium(): boolean {
+    return this.isUltraPremium() || this.isPremium();
   }
 
   upserted() {
