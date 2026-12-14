@@ -5,9 +5,11 @@ import { AlgorithmTier } from '../../domain/constants/algorithm-metadata';
 export class InfraAlgorithmMapper {
   static toEntity(raw: Algorithm): DomainAlgorithm {
     const tier: AlgorithmTier =
-      raw.tier === 'PREMIUM' || raw.type.endsWith('_PREMIUM')
-        ? 'PREMIUM'
-        : 'STANDARD';
+      raw.tier === 'ULTRA_PREMIUM' || raw.type.endsWith('_ULTRA_PREMIUM')
+        ? 'ULTRA_PREMIUM'
+        : raw.tier === 'PREMIUM' || raw.type.endsWith('_PREMIUM')
+          ? 'PREMIUM'
+          : 'STANDARD';
     return new DomainAlgorithm(
       raw.type,
       raw.complexity,
@@ -22,7 +24,11 @@ export class InfraAlgorithmMapper {
       type: entity.type,
       name: entity.name ?? null,
       complexity: entity.complexity,
-      tier: entity.isPremium() ? 'PREMIUM' : 'STANDARD',
+      tier: entity.isUltraPremium()
+        ? 'ULTRA_PREMIUM'
+        : entity.isPremium()
+          ? 'PREMIUM'
+          : 'STANDARD',
       description: entity.description ?? null,
     };
   }
