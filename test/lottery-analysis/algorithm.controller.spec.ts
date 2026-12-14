@@ -6,6 +6,7 @@ import { GetPredictionHistoryQuery } from '../../src/modules/lottery-analysis/ap
 import { GeneratePredictionCommand } from '../../src/modules/lottery-analysis/application/commands/generate-prediction.command';
 import { RedisService } from '../../src/helpers/redis/application/redis.service';
 import { PremiumAccessPolicy } from '../../src/modules/lottery-analysis/application/services/premium-access.policy';
+import { GuestTrialService } from '../../src/common/services/guest-trial.service';
 import { JwtAuthGuard } from '../../src/common/guards/jwt-auth.guard';
 
 describe('AlgorithmController', () => {
@@ -31,12 +32,15 @@ describe('AlgorithmController', () => {
           provide: PremiumAccessPolicy,
           useValue: {
             getStatus: jest.fn().mockResolvedValue({
-              gateEnabled: false,
               isSubscriber: false,
-              freeTrialUsed: 0,
-              freeTrialRemaining: 5,
-              freeTrialTotal: 5,
+              slipAnalysisHon: 10,
             }),
+          },
+        },
+        {
+          provide: GuestTrialService,
+          useValue: {
+            consumeTokenOrThrow: jest.fn(),
           },
         },
         {

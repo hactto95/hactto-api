@@ -353,22 +353,6 @@ export class InfraPredictionRepository implements IPredictionRepository {
     return prisma.prediction.count();
   }
 
-  async countUserPremiumPredictions(
-    userId: string,
-    since?: Date,
-  ): Promise<number> {
-    return prisma.prediction.count({
-      where: {
-        userId,
-        ...(since ? { createdAt: { gte: since } } : {}),
-        OR: [
-          { algorithm: { tier: 'PREMIUM' } },
-          { algorithmType: { endsWith: '_PREMIUM' } },
-        ],
-      },
-    });
-  }
-
   async findRecentEpisodeByReliabilityIsNotZero(): Promise<{
     episode: number;
   } | null> {
