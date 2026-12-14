@@ -49,6 +49,7 @@ export interface ArchiveItemSummaryDto {
     tier: string;
   } | null;
   isPremium: boolean;
+  isUltraPremium?: boolean;
   isScanned?: boolean;
   matchResult: ArchiveMatchResult | null;
   folderIds: number[];
@@ -238,7 +239,7 @@ export class ArchiveService {
             pp6WnNo: true,
             createdAt: true,
             personalAnalysis: {
-              select: { isPremium: true },
+              select: { isPremium: true, isUltraPremium: true },
             },
             winningNumber: {
               select: {
@@ -264,8 +265,10 @@ export class ArchiveService {
 
     const algorithmItems: ArchiveItemSummaryDto[] = predictions.map((p) => {
       const numbers = parsePredictionNumbers(p.numbers);
+      const isUltraPremium = p.algorithm?.tier === 'ULTRA_PREMIUM';
       const isPremium =
         p.algorithm?.tier === 'PREMIUM' ||
+        isUltraPremium ||
         Boolean(p.algorithm?.type?.endsWith('_PREMIUM'));
 
       return {
@@ -284,6 +287,7 @@ export class ArchiveService {
             }
           : null,
         isPremium,
+        isUltraPremium,
         matchResult: computeMatchResult(numbers, p.winningNumber),
         folderIds: p.folderItems.map((fi) => fi.folderId),
         createdAt: p.createdAt.toISOString(),
@@ -310,6 +314,7 @@ export class ArchiveService {
           alias: pp.alias ?? null,
           algorithm: null,
           isPremium: Boolean(pp.personalAnalysis?.isPremium),
+          isUltraPremium: Boolean(pp.personalAnalysis?.isUltraPremium),
           isScanned: pp.personalAnalysis === null,
           matchResult: computeMatchResult(numbers, pp.winningNumber),
           folderIds: pp.folderItems.map((fi) => fi.folderId),
@@ -441,8 +446,10 @@ export class ArchiveService {
       numbers,
       alias: pp.alias ?? null,
       isPremium: Boolean(pa?.isPremium),
+      isUltraPremium: Boolean(pa?.isUltraPremium),
       geometry: safeJsonParse(pa?.premiumGeometry),
       insight: safeJsonParse(pa?.premiumInsight),
+      ultraAnalysis: safeJsonParse(pa?.ultraAnalysis),
       matchResult: computeMatchResult(numbers, pp.winningNumber),
       analysis: pa
         ? {

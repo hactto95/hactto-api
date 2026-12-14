@@ -43,6 +43,8 @@ export class DomainPersonalAnalysis {
   public readonly isPremium: boolean;
   public readonly premiumGeometry?: Record<string, any> | null;
   public readonly premiumInsight?: Record<string, any> | null;
+  public readonly isUltraPremium: boolean;
+  public readonly ultraAnalysis?: Record<string, any> | null;
 
   constructor(
     id: number,
@@ -85,6 +87,8 @@ export class DomainPersonalAnalysis {
     isPremium: boolean = false,
     premiumGeometry?: Record<string, any> | null,
     premiumInsight?: Record<string, any> | null,
+    isUltraPremium: boolean = false,
+    ultraAnalysis?: Record<string, any> | null,
   ) {
     this.id = id;
     this.sum = sum;
@@ -126,6 +130,8 @@ export class DomainPersonalAnalysis {
     this.isPremium = isPremium;
     this.premiumGeometry = premiumGeometry ?? null;
     this.premiumInsight = premiumInsight ?? null;
+    this.isUltraPremium = isUltraPremium;
+    this.ultraAnalysis = ultraAnalysis ?? null;
   }
 
   static async create(
@@ -136,6 +142,8 @@ export class DomainPersonalAnalysis {
     isPremium: boolean = false,
     premiumGeometry?: Record<string, any> | null,
     premiumInsight?: Record<string, any> | null,
+    isUltraPremium: boolean = false,
+    ultraAnalysis?: Record<string, any> | null,
   ): Promise<DomainPersonalAnalysis> {
     const { even, odd } = LotteryAnalyzer.countEvenOdd(personalPrediction);
     const { low, high } = LotteryAnalyzer.countLowHigh(personalPrediction);
@@ -206,6 +214,8 @@ export class DomainPersonalAnalysis {
       isPremium,
       premiumGeometry,
       premiumInsight,
+      isUltraPremium,
+      ultraAnalysis,
     );
   }
 }

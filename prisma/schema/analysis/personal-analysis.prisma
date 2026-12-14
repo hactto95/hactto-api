@@ -40,6 +40,8 @@ model PersonalAnalysis {
   premiumGeometry String?   @db.Text @map("premium_geometry")
   premiumInsight  String?   @db.Text @map("premium_insight")
   upgradedAt      DateTime? @map("upgraded_at")
+  isUltraPremium  Boolean   @default(false) @map("is_ultra_premium")
+  ultraAnalysis   String?   @db.Text @map("ultra_analysis")
 
   personalPrediction PersonalPrediction @relation(fields: [id], references: [id], onDelete: Cascade)
 

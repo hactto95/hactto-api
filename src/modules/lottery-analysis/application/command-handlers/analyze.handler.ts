@@ -179,7 +179,7 @@ export class AnalyzeHandler implements ICommandHandler<AnalyzeCommand> {
   private async invalidateStatisticsCaches(
     algorithms: DomainAlgorithm[],
   ): Promise<void> {
-    await this.redisService.del('algorithm:all:overview:v1');
+    await this.redisService.del('algorithm:all:overview:v2');
     await this.redisService.del('algorithm:all:average-reliability');
     await this.redisService.del('algorithm:all:averages-list');
     for (const algo of algorithms) {
@@ -233,16 +233,13 @@ export class AnalyzeHandler implements ICommandHandler<AnalyzeCommand> {
     drawnWinningNumbers: AnalysisWinningNumber[],
     estTimeIso: string,
   ): Promise<DomainAlgorithm[]> {
-    this.logger.debug(`Initializing algorithms (STANDARD + PREMIUM).`);
+    this.logger.debug(
+      `Initializing algorithms (STANDARD + PREMIUM + ULTRA_PREMIUM).`,
+    );
     const cacheKey = 'algorithm:all';
-    const cachedData = await this.redisService.get(cacheKey);
-    let algorithms: DomainAlgorithm[];
-    if (!cachedData) {
-      algorithms = await this.algorithmRepository.findAll();
-      await this.redisService.set(cacheKey, JSON.stringify(algorithms));
-    } else {
-      algorithms = JSON.parse(cachedData);
-    }
+    const algorithms = await this.algorithmRepository.findAll();
+    await this.redisService.set(cacheKey, JSON.stringify(algorithms));
+    await this.redisService.del('algorithm:all:overview:v2');
 
     if (algorithms.length === 0 || drawnWinningNumbers.length < 2) {
       return algorithms;
