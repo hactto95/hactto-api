@@ -125,7 +125,7 @@ describe('AnalyzeHandler', () => {
     );
 
     expect(predictionRepository.saveMany).toHaveBeenCalledTimes(2);
-    expect(redisService.del).toHaveBeenCalledWith('algorithm:all:overview:v2');
+    expect(redisService.del).toHaveBeenCalledWith('algorithm:all:overview:v3');
     expect(redisService.del).toHaveBeenCalledWith(
       'system:status:analysis-running',
     );

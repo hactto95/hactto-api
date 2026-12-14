@@ -179,7 +179,7 @@ export class AnalyzeHandler implements ICommandHandler<AnalyzeCommand> {
   private async invalidateStatisticsCaches(
     algorithms: DomainAlgorithm[],
   ): Promise<void> {
-    await this.redisService.del('algorithm:all:overview:v2');
+    await this.redisService.del('algorithm:all:overview:v3');
     await this.redisService.del('algorithm:all:average-reliability');
     await this.redisService.del('algorithm:all:averages-list');
     for (const algo of algorithms) {
@@ -239,7 +239,7 @@ export class AnalyzeHandler implements ICommandHandler<AnalyzeCommand> {
     const cacheKey = 'algorithm:all';
     const algorithms = await this.algorithmRepository.findAll();
     await this.redisService.set(cacheKey, JSON.stringify(algorithms));
-    await this.redisService.del('algorithm:all:overview:v2');
+    await this.redisService.del('algorithm:all:overview:v3');
 
     if (algorithms.length === 0 || drawnWinningNumbers.length < 2) {
       return algorithms;
