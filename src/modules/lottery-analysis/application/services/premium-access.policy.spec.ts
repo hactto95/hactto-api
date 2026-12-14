@@ -102,4 +102,18 @@ describe('PremiumAccessPolicy (no monthly 10-use limit, subscriber-only ULTRA_PR
       slipAnalysisHon: PREMIUM_SLIP_ANALYSIS_HON,
     });
   });
+
+  it('allows subscribers and blocks non-subscribers on evaluateUltraSlipAnalysis', async () => {
+    mockHonService.isEffectiveSubscriber.mockResolvedValueOnce(true);
+    await expect(policy.evaluateUltraSlipAnalysis('sub1')).resolves.toEqual({
+      allowed: true,
+      chargeMode: 'SUBSCRIBER_EXEMPT',
+      requiredHon: 0,
+    });
+
+    mockHonService.isEffectiveSubscriber.mockResolvedValueOnce(false);
+    await expect(policy.evaluateUltraSlipAnalysis('u1')).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
 });

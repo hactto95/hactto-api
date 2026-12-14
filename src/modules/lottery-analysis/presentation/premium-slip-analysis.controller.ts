@@ -13,6 +13,7 @@ import { AnalyzePersonalPredictionRequestDto } from '../../user/presentation/dto
 import {
   PremiumSlipAnalysisResult,
   PremiumSlipAnalysisService,
+  UltraPremiumSlipAnalysisResult,
 } from '../application/services/premium-slip-analysis.service';
 
 @ApiTags('- Personal Analysis')
@@ -39,6 +40,29 @@ export class PremiumSlipAnalysisController {
     }
 
     return this.premiumSlipAnalysisService.analyzeSlip(
+      userId,
+      dto.prediction,
+      dto.alias,
+    );
+  }
+
+  @ApiOperation({
+    summary:
+      'Run subscriber-only ULTRA_PREMIUM slip analysis (geometry + PMI + anomaly regime + temporal resonance)',
+  })
+  @UseGuards(JwtAuthGuard)
+  @ResponseMessage('success.alanyze')
+  @Post('ultra-premium')
+  async analyzeUltraPremiumSlip(
+    @Req() req: any,
+    @Body() dto: AnalyzePersonalPredictionRequestDto,
+  ): Promise<UltraPremiumSlipAnalysisResult> {
+    const userId = req.user?.sub || req.user?.id;
+    if (!userId) {
+      throw new BadRequestException('User ID가 필요합니다.');
+    }
+
+    return this.premiumSlipAnalysisService.analyzeUltraSlip(
       userId,
       dto.prediction,
       dto.alias,

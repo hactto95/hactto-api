@@ -13,6 +13,7 @@ import { RedisService } from '../../../../helpers/redis/application/redis.servic
 
 export interface AlgorithmOverviewItem {
   algorithm: string;
+  tier: string;
   average: number;
   recentAverage: number;
   momentum: number;
@@ -29,7 +30,7 @@ const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 @QueryHandler(GetAnalysisOverviewQuery)
 export class GetAnalysisOverviewHandler implements IQueryHandler<GetAnalysisOverviewQuery> {
-  private static readonly CACHE_KEY = 'algorithm:all:overview:v1';
+  private static readonly CACHE_KEY = 'algorithm:all:overview:v2';
   private static readonly CACHE_TTL_SECONDS = 1800;
   private static readonly RECENT_WINDOW = 10;
   private static readonly SPARKLINE_WINDOW = 12;
@@ -93,6 +94,7 @@ export class GetAnalysisOverviewHandler implements IQueryHandler<GetAnalysisOver
         if (episodeCount === 0) {
           return {
             algorithm: algorithm.type,
+            tier: algorithm.tier ?? 'STANDARD',
             average: 0,
             recentAverage: 0,
             momentum: 0,
@@ -127,6 +129,7 @@ export class GetAnalysisOverviewHandler implements IQueryHandler<GetAnalysisOver
 
         return {
           algorithm: algorithm.type,
+          tier: algorithm.tier ?? 'STANDARD',
           average: round2(mean),
           recentAverage: round2(recentMean),
           momentum: round2(recentMean - mean),

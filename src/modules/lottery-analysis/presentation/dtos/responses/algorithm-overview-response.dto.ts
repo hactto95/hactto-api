@@ -12,6 +12,9 @@ export class AlgorithmOverviewResponseDto {
   @ApiProperty({ example: 'MIN_COUNT' })
   algorithm: string;
 
+  @ApiProperty({ example: 'STANDARD' })
+  tier: string;
+
   @ApiProperty({ example: 58.42 })
   average: number;
 
