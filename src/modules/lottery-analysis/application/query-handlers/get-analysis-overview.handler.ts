@@ -30,7 +30,7 @@ const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 @QueryHandler(GetAnalysisOverviewQuery)
 export class GetAnalysisOverviewHandler implements IQueryHandler<GetAnalysisOverviewQuery> {
-  private static readonly CACHE_KEY = 'algorithm:all:overview:v2';
+  private static readonly CACHE_KEY = 'algorithm:all:overview:v3';
   private static readonly CACHE_TTL_SECONDS = 1800;
   private static readonly RECENT_WINDOW = 10;
   private static readonly SPARKLINE_WINDOW = 12;

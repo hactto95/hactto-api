@@ -207,7 +207,7 @@ export class InfraPredictionRepository implements IPredictionRepository {
   ): Promise<DomainPrediction[]> {
     const result = await prisma.prediction.findMany({
       where: {
-        algorithm,
+        algorithmType: algorithm.type,
         predictionAnalysis: { isNot: null },
         winningNumber: {
           isDrawn: true,
