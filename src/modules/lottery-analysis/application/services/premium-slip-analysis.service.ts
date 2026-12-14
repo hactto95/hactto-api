@@ -27,6 +27,18 @@ import {
 import { CooccurrenceModel } from '../../domain/strategies/premium/core/cooccurrence-model';
 import { buildPremiumInsight } from '../../domain/strategies/premium/core/insight-builder';
 import { PremiumInsight } from '../../domain/strategies/premium/core/premium-types';
+import {
+  analyzeRegimeState,
+  RegimeStateAnalysis,
+} from '../../domain/strategies/ultra-premium/core/anomaly-regime-core';
+import {
+  computeTemporalContext,
+  TemporalBallStats,
+} from '../../domain/strategies/ultra-premium/core/temporal-resonance-core';
+import {
+  UltraSlipAnalysisData,
+  UltraSlipAnalyzer,
+} from '../../domain/services/ultra-slip-analyzer';
 import { AnalyzePersonalPredictionCommand } from '../../../user/application/commands/analyze-personal-prediction.command';
 import { DomainPersonalAnalysis } from '../../../user/domain/aggregates/personal-analysis.entity';
 import { AnalyzePersonalPredictionResponseDto } from '../../../user/presentation/dtos/responses/analyze-personal-prediction-response.dto';
@@ -43,11 +55,27 @@ export interface PremiumSlipAnalysisResult {
   premiumAccess: PremiumAccessStatus;
 }
 
+export interface UltraPremiumSlipAnalysisResult extends PremiumSlipAnalysisResult {
+  isPremium: true;
+  isUltraPremium: true;
+  ultraAnalysis: UltraSlipAnalysisData;
+}
+
+interface CachedEpisodeCoreStats {
+  latestEpisode: number;
+  drawnWinningNumbers: number[][];
+  model: CooccurrenceModel;
+  regime: RegimeStateAnalysis;
+  temporalCtx: TemporalBallStats;
+}
+
 const HISTORICAL_SUM_MEAN = 138;
 const HISTORICAL_SUM_STD = 31;
 
 @Injectable()
 export class PremiumSlipAnalysisService {
+  private cachedEpisodeStats: CachedEpisodeCoreStats | null = null;
+
   constructor(
     @Inject(WINNING_NUMBER_READER_TOKEN)
     private readonly winningNumberReader: WinningNumberReader,
@@ -81,14 +109,13 @@ export class PremiumSlipAnalysisService {
       );
     }
 
-    const lockKey = `premium-slip:lock:${userId}`;
-    const existingLock = await this.redisService.get(lockKey);
-    if (existingLock) {
+    const lockKey = `personal-slip:lock:${userId}`;
+    const acquired = await this.redisService.setNx(lockKey, '1', 15);
+    if (!acquired) {
       throw new BadRequestException(
-        '이전 PREMIUM 용지 분석 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
+        '이전 용지 분석 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
       );
     }
-    await this.redisService.set(lockKey, '1', 15);
 
     try {
       // 0. Resolve current episode & check existing analysis (normal -> 5 HON upgrade, premium -> 409)
@@ -124,25 +151,18 @@ export class PremiumSlipAnalysisService {
       // 2. Pure computation outside DB transaction/lock (if this throws, 0 HON is deducted)
       const geometry = LottoSlipPatternAnalyzer.analyze(sortedNumbers);
 
-      const [winningNumbers, personalAnalysis] = await Promise.all([
-        this.winningNumberReader.findAll({
-          orderByEpisode: 'asc',
-        }),
+      const [coreStats, personalAnalysis] = await Promise.all([
+        this.getEpisodeCoreStats(),
         this.commandBus.execute<
           AnalyzePersonalPredictionCommand,
           DomainPersonalAnalysis
         >(new AnalyzePersonalPredictionCommand(sortedNumbers)),
       ]);
-      const drawnWinningNumbers = winningNumbers
-        .filter(
-          (wn) =>
-            wn.isDrawn !== false &&
-            wn.numbers.slice(0, 6).every((n) => n >= 1 && n <= 45),
-        )
-        .map((wn) => wn.numbers);
 
-      const model = CooccurrenceModel.fromDraws(drawnWinningNumbers);
-      const insight = this.computeQuantitativeInsight(sortedNumbers, model);
+      const insight = this.computeQuantitativeInsight(
+        sortedNumbers,
+        coreStats.model,
+      );
       const analysis = plainToClass(
         AnalyzePersonalPredictionResponseDto,
         personalAnalysis,
@@ -202,6 +222,155 @@ export class PremiumSlipAnalysisService {
     } finally {
       await this.redisService.del(lockKey);
     }
+  }
+
+  async analyzeUltraSlip(
+    userId: string,
+    prediction: number[],
+    alias?: string,
+  ): Promise<UltraPremiumSlipAnalysisResult> {
+    if (!userId) {
+      throw new BadRequestException('User ID가 필요합니다.');
+    }
+
+    const sortedNumbers = Array.from(
+      new Set(
+        (prediction || []).filter(
+          (n) => Number.isInteger(n) && n >= 1 && n <= 45,
+        ),
+      ),
+    ).sort((a, b) => a - b);
+
+    if (sortedNumbers.length !== 6) {
+      throw new BadRequestException(
+        '1~45 사이의 서로 다른 번호 6개를 선택해 주세요.',
+      );
+    }
+
+    const lockKey = `personal-slip:lock:${userId}`;
+    const acquired = await this.redisService.setNx(lockKey, '1', 15);
+    if (!acquired) {
+      throw new BadRequestException(
+        '이전 용지 분석 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
+      );
+    }
+
+    try {
+      // 0. Resolve current episode & check existing analysis (NORMAL or PREMIUM -> U-PREMIUM upgrade, U-PREMIUM -> 409)
+      const targetEpisode = await this.autoSaveService.resolveTargetEpisode();
+      const existing = await this.autoSaveService.findExistingInEpisode(
+        userId,
+        targetEpisode,
+        sortedNumbers,
+      );
+      if (existing?.isUltraPremium) {
+        throw new ConflictException({
+          message:
+            '이번 회차에 이미 U · PREMIUM 초고도화 분석까지 완료한 조합입니다.',
+          code: 'ALREADY_ULTRA_PREMIUM_ANALYZED',
+          existingId: existing.id,
+          isPremium: true,
+          isUltraPremium: true,
+        });
+      }
+
+      // 1. Strict subscriber-only check BEFORE heavy computation
+      await this.premiumAccessPolicy.evaluateUltraSlipAnalysis(userId);
+
+      // 2. Pure computation using episode-cached immutable core stats
+      const geometry = LottoSlipPatternAnalyzer.analyze(sortedNumbers);
+      const [coreStats, personalAnalysis] = await Promise.all([
+        this.getEpisodeCoreStats(),
+        this.commandBus.execute<
+          AnalyzePersonalPredictionCommand,
+          DomainPersonalAnalysis
+        >(new AnalyzePersonalPredictionCommand(sortedNumbers)),
+      ]);
+
+      const insight = this.computeQuantitativeInsight(
+        sortedNumbers,
+        coreStats.model,
+      );
+      const ultraAnalysis = UltraSlipAnalyzer.analyze(
+        sortedNumbers,
+        coreStats.drawnWinningNumbers,
+        {
+          regime: coreStats.regime,
+          temporalCtx: coreStats.temporalCtx,
+        },
+      );
+      const analysis = plainToClass(
+        AnalyzePersonalPredictionResponseDto,
+        personalAnalysis,
+      );
+
+      // 3. Persist auto-save / in-place upgrade (0 HON for subscribers)
+      const persisted = await this.autoSaveService.persistUltraPremiumResult({
+        userId,
+        episode: targetEpisode,
+        sortedNumbers,
+        personalAnalysis,
+        geometry,
+        insight,
+        ultraAnalysis,
+        existingId: existing ? existing.id : null,
+        alias,
+      });
+
+      const premiumAccess = await this.premiumAccessPolicy.getStatus(userId);
+
+      return {
+        id: persisted.id,
+        episode: targetEpisode,
+        upgraded: persisted.upgraded,
+        numbers: sortedNumbers,
+        analysis,
+        geometry,
+        insight,
+        ultraAnalysis,
+        isPremium: true,
+        isUltraPremium: true,
+        chargedHon: 0,
+        premiumAccess,
+      };
+    } finally {
+      await this.redisService.del(lockKey);
+    }
+  }
+
+  private async getEpisodeCoreStats(): Promise<CachedEpisodeCoreStats> {
+    const winningNumbers = await this.winningNumberReader.findAll({
+      orderByEpisode: 'asc',
+    });
+    const drawn = winningNumbers.filter(
+      (wn) =>
+        wn.isDrawn !== false &&
+        wn.numbers.slice(0, 6).every((n) => n >= 1 && n <= 45),
+    );
+    const latestEpisode =
+      drawn.length > 0 ? drawn[drawn.length - 1].episode : 0;
+
+    if (
+      this.cachedEpisodeStats &&
+      this.cachedEpisodeStats.latestEpisode === latestEpisode &&
+      this.cachedEpisodeStats.drawnWinningNumbers.length === drawn.length
+    ) {
+      return this.cachedEpisodeStats;
+    }
+
+    const drawnWinningNumbers = drawn.map((wn) => wn.numbers);
+    const model = CooccurrenceModel.fromDraws(drawnWinningNumbers);
+    const regime = analyzeRegimeState(drawnWinningNumbers);
+    const temporalCtx = computeTemporalContext(drawnWinningNumbers);
+
+    this.cachedEpisodeStats = {
+      latestEpisode,
+      drawnWinningNumbers,
+      model,
+      regime,
+      temporalCtx,
+    };
+    return this.cachedEpisodeStats;
   }
 
   private computeQuantitativeInsight(

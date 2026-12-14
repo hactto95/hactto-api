@@ -2,6 +2,17 @@ import { DomainPersonalAnalysis } from '../../domain/aggregates/personal-analysi
 import { PersonalAnalysis } from '../../../../generated/prisma/client';
 import { PairCount } from '../../domain/vos/pair-count.vo';
 
+function safeParseJson<T = Record<string, any>>(
+  raw: string | null | undefined,
+): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
 export class InfraPersonalAnalysisMapper {
   static toEntity(raw: PersonalAnalysis): DomainPersonalAnalysis {
     return new DomainPersonalAnalysis(
@@ -43,8 +54,10 @@ export class InfraPersonalAnalysisMapper {
       raw.win5,
       undefined,
       Boolean(raw.isPremium),
-      raw.premiumGeometry ? JSON.parse(raw.premiumGeometry) : null,
-      raw.premiumInsight ? JSON.parse(raw.premiumInsight) : null,
+      safeParseJson(raw.premiumGeometry),
+      safeParseJson(raw.premiumInsight),
+      Boolean(raw.isUltraPremium),
+      safeParseJson(raw.ultraAnalysis),
     );
   }
 
@@ -94,6 +107,10 @@ export class InfraPersonalAnalysisMapper {
         ? JSON.stringify(entity.premiumInsight)
         : null,
       upgradedAt: null,
+      isUltraPremium: Boolean(entity.isUltraPremium),
+      ultraAnalysis: entity.ultraAnalysis
+        ? JSON.stringify(entity.ultraAnalysis)
+        : null,
     };
   }
 }

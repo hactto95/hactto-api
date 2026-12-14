@@ -26,6 +26,7 @@ export interface ExistingPersonalAnalysisRecord {
   id: number;
   episode: number;
   isPremium: boolean;
+  isUltraPremium: boolean;
 }
 
 @Injectable()
@@ -80,7 +81,7 @@ export class PersonalAnalysisAutoSaveService {
       },
       include: {
         personalAnalysis: {
-          select: { isPremium: true },
+          select: { isPremium: true, isUltraPremium: true },
         },
       },
     });
@@ -90,6 +91,7 @@ export class PersonalAnalysisAutoSaveService {
       id: existing.id,
       episode: existing.episode,
       isPremium: Boolean(existing.personalAnalysis?.isPremium),
+      isUltraPremium: Boolean(existing.personalAnalysis?.isUltraPremium),
     };
   }
 
@@ -333,6 +335,93 @@ export class PersonalAnalysisAutoSaveService {
               isPremium: true,
               premiumGeometry: geometryJson,
               premiumInsight: insightJson,
+              upgradedAt: null,
+            },
+          },
+        },
+        select: { id: true },
+      });
+    });
+
+    await this.invalidateUserArchiveCaches(userId);
+    return { id: saved.id, upgraded: false };
+  }
+
+  async persistUltraPremiumResult(params: {
+    userId: string;
+    episode: number;
+    sortedNumbers: number[];
+    personalAnalysis: DomainPersonalAnalysis;
+    geometry: unknown;
+    insight: unknown;
+    ultraAnalysis: unknown;
+    existingId: number | null;
+    alias?: string;
+  }): Promise<{ id: number; upgraded: boolean }> {
+    const {
+      userId,
+      episode,
+      sortedNumbers,
+      personalAnalysis,
+      geometry,
+      insight,
+      ultraAnalysis,
+      existingId,
+      alias,
+    } = params;
+
+    const geometryJson = JSON.stringify(geometry);
+    const insightJson = JSON.stringify(insight);
+    const ultraJson = JSON.stringify(ultraAnalysis);
+    const normalizedAlias = alias?.trim() ? alias.trim().slice(0, 40) : null;
+
+    if (existingId) {
+      await prisma.personalAnalysis.update({
+        where: { id: existingId },
+        data: {
+          isPremium: true,
+          isUltraPremium: true,
+          premiumGeometry: geometryJson,
+          premiumInsight: insightJson,
+          ultraAnalysis: ultraJson,
+          upgradedAt: new Date(),
+        },
+      });
+      if (normalizedAlias) {
+        await prisma.personalPrediction.updateMany({
+          where: { id: existingId, alias: null },
+          data: { alias: normalizedAlias },
+        });
+      }
+      await this.invalidateUserArchiveCaches(userId);
+      return { id: existingId, upgraded: true };
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { id: _ignoredId, ...analysisData } =
+      InfraPersonalAnalysisMapper.toPersistence(personalAnalysis);
+
+    const saved = await prisma.$transaction(async (tx) => {
+      await this.ensureWinningNumberPlaceholder(tx, episode);
+      return tx.personalPrediction.create({
+        data: {
+          userId,
+          episode,
+          alias: normalizedAlias,
+          pp1WnNo: sortedNumbers[0],
+          pp2WnNo: sortedNumbers[1],
+          pp3WnNo: sortedNumbers[2],
+          pp4WnNo: sortedNumbers[3],
+          pp5WnNo: sortedNumbers[4],
+          pp6WnNo: sortedNumbers[5],
+          personalAnalysis: {
+            create: {
+              ...analysisData,
+              isPremium: true,
+              isUltraPremium: true,
+              premiumGeometry: geometryJson,
+              premiumInsight: insightJson,
+              ultraAnalysis: ultraJson,
               upgradedAt: null,
             },
           },
