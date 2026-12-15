@@ -43,7 +43,7 @@ export interface PostArchiveLinkUpdateDiff {
   createSnapshots: PostArchiveLinkSnapshot[];
 }
 
-function parsePredictionNumbers(raw: string): number[] {
+export function parsePredictionNumbers(raw: string): number[] {
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
