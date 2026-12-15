@@ -15,6 +15,8 @@ export interface SubscriptionData {
   nextPaymentAt: Date;
   startsAt: Date;
   endsAt: Date;
+  creditBalance?: number;
+  freeUntil?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;
 }

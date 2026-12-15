@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Logger,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import {
   IPaymentRepository,
@@ -12,10 +13,20 @@ import {
 } from '../domain/ports/payment.port';
 import { PaymentAggregate } from '../domain/aggregates/payment.aggregate';
 import { HonService } from './hon.service';
+import {
+  EVENT_PAYMENT_KEY_PREFIX,
+  HON_PACK_AMOUNTS,
+  HonValuationService,
+  PRODUCT_CATALOG,
+  PaymentProductType,
+  SubscriptionBillingSchedule,
+  getHonPackCount,
+  inferProductType,
+} from './hon-valuation.service';
 import { randomUUID } from 'crypto';
 import { prisma } from '../../../libs/prisma';
 
-export const EVENT_PAYMENT_KEY_PREFIX = 'event-free-';
+export { EVENT_PAYMENT_KEY_PREFIX, HON_PACK_AMOUNTS };
 export const MAX_EVENT_FREE_HON_PER_USER = 600;
 export const SETTING_PAYMENT_MODE = 'payment_mode';
 
@@ -34,15 +45,32 @@ export interface PaymentModeConfig {
   lastRevokeResult: RevokeEventPaymentsResult | null;
 }
 
-const HON_PACK_AMOUNTS: Record<number, number> = {
-  1000: 30,
-  3000: 100,
-  5000: 200,
-};
+export interface SubscriptionPurchaseGuards {
+  hasActiveRefund: boolean;
+  canBuyHon: boolean;
+  canBuyMonthly: boolean;
+  canBuyYearly: boolean;
+  blockedReasons: {
+    hon?: string;
+    monthly?: string;
+    yearly?: string;
+  };
+}
+
+export interface SubscriptionPreviewResponse {
+  paymentMode: PaymentMode;
+  paidHon: number;
+  matchedHon: number;
+  honDiscountWon: number;
+  guards: SubscriptionPurchaseGuards;
+  monthly: SubscriptionBillingSchedule;
+  yearly: SubscriptionBillingSchedule;
+}
 
 @Injectable()
 export class PaymentService implements OnModuleInit {
   private readonly logger = new Logger(PaymentService.name);
+  private readonly honValuationService: HonValuationService;
   private static readonly MODE_CACHE_TTL_MS = 5_000;
   private cachedMode: PaymentMode =
     (process.env.PAYMENT_MODE || 'EVENT').toUpperCase() === 'LIVE'
@@ -54,7 +82,10 @@ export class PaymentService implements OnModuleInit {
     @Inject(PAYMENT_REPOSITORY_TOKEN)
     private readonly paymentRepository: IPaymentRepository,
     private readonly honService: HonService,
-  ) {}
+    @Optional() honValuationService?: HonValuationService,
+  ) {
+    this.honValuationService = honValuationService ?? new HonValuationService();
+  }
 
   async onModuleInit(): Promise<void> {
     const config = await this.getPaymentModeConfig();
@@ -173,15 +204,11 @@ export class PaymentService implements OnModuleInit {
   }
 
   /**
-   * 1. 결제 준비 단계 (Command: Request Payment)
+   * 구매 가능 여부 및 하위 모델/중복 플랜 차단 사유 계산 (API & UI 단일 진실 원천)
    */
-  async readyPayment(
+  async evaluatePurchaseGuards(
     userId: string,
-    amount: number,
-    orderId: string,
-    orderName: string,
-  ): Promise<PaymentAggregate> {
-    // 진행 중인 환불 문의 또는 수락 대기 중인 환불 건이 있는지 확인
+  ): Promise<SubscriptionPurchaseGuards> {
     const activeRefundInquiry = await prisma.inquiry.findFirst({
       where: {
         userId,
@@ -191,12 +218,21 @@ export class PaymentService implements OnModuleInit {
     });
 
     if (activeRefundInquiry) {
-      throw new BadRequestException(
-        '진행 중인 환불 문의 또는 승인 대기 중인 환불 건이 있어 추가 결제가 불가능합니다.',
-      );
+      const reason =
+        '진행 중인 환불 문의 또는 승인 대기 중인 환불 건이 있어 추가 결제가 불가능합니다.';
+      return {
+        hasActiveRefund: true,
+        canBuyHon: false,
+        canBuyMonthly: false,
+        canBuyYearly: false,
+        blockedReasons: {
+          hon: reason,
+          monthly: reason,
+          yearly: reason,
+        },
+      };
     }
 
-    // 구독 정보 조회 (활성 또는 해지 예약 중인 유효 구독)
     const subscription = await prisma.subscription.findFirst({
       where: {
         userId,
@@ -208,52 +244,208 @@ export class PaymentService implements OnModuleInit {
       orderBy: { endsAt: 'desc' },
     });
 
-    const isHonPurchase = amount in HON_PACK_AMOUNTS;
-
-    if (subscription) {
-      if (subscription.status === 'CANCELLED') {
-        if (!isHonPurchase) {
-          throw new BadRequestException(
-            '해지 예약된 구독권의 유효기간 만료 후 새 구독권을 구매할 수 있습니다.',
-          );
-        }
-      } else {
-        if (isHonPurchase) {
-          throw new BadRequestException(
-            '구독 중에는 HON 추가 결제가 불가능합니다.',
-          );
-        }
-
-        if (subscription.plan === 'YEARLY' && amount === 12000) {
-          throw new BadRequestException(
-            '연간 구독 중에는 월간 구독 결제가 불가능합니다.',
-          );
-        }
-      }
+    if (!subscription) {
+      return {
+        hasActiveRefund: false,
+        canBuyHon: true,
+        canBuyMonthly: true,
+        canBuyYearly: true,
+        blockedReasons: {},
+      };
     }
 
+    if (subscription.status === 'CANCELLED') {
+      const subReason =
+        '해지 예약된 구독권의 유효기간 만료 후 새 구독권을 구매할 수 있습니다.';
+      const honReason =
+        '구독권 유효기간 만료 전에는 하위 모델(HON 단건 충전) 결제가 불가능합니다.';
+      return {
+        hasActiveRefund: false,
+        canBuyHon: false,
+        canBuyMonthly: false,
+        canBuyYearly: false,
+        blockedReasons: {
+          hon: honReason,
+          monthly: subReason,
+          yearly: subReason,
+        },
+      };
+    }
+
+    // ACTIVE subscription hierarchy: UNLIMITED > YEARLY > MONTHLY > HON
+    if (subscription.plan === 'UNLIMITED') {
+      const reason = '무제한 구독 중에는 추가 결제가 불가능합니다.';
+      return {
+        hasActiveRefund: false,
+        canBuyHon: false,
+        canBuyMonthly: false,
+        canBuyYearly: false,
+        blockedReasons: {
+          hon: '구독 중에는 HON 추가 결제가 불가능합니다.',
+          monthly: reason,
+          yearly: reason,
+        },
+      };
+    }
+
+    if (subscription.plan === 'YEARLY') {
+      return {
+        hasActiveRefund: false,
+        canBuyHon: false,
+        canBuyMonthly: false,
+        canBuyYearly: false,
+        blockedReasons: {
+          hon: '구독 중에는 HON 추가 결제가 불가능합니다.',
+          monthly: '연간 구독 중에는 월간 구독 결제가 불가능합니다.',
+          yearly: '이미 연간 구독을 이용 중입니다.',
+        },
+      };
+    }
+
+    // ACTIVE MONTHLY: block HON (lower) and MONTHLY (duplicate); allow YEARLY upgrade
+    return {
+      hasActiveRefund: false,
+      canBuyHon: false,
+      canBuyMonthly: false,
+      canBuyYearly: true,
+      blockedReasons: {
+        hon: '구독 중에는 HON 추가 결제가 불가능합니다.',
+        monthly: '이미 월간 구독을 이용 중입니다.',
+      },
+    };
+  }
+
+  /**
+   * 구독 할인 견적 및 3단계 과금 스케줄 미리보기 (GET /payments/subscription-preview)
+   */
+  async getSubscriptionPreview(
+    userId: string,
+  ): Promise<SubscriptionPreviewResponse> {
+    const isEvent = await this.isEventModeAsync();
+    const [guards, valuation] = await Promise.all([
+      this.evaluatePurchaseGuards(userId),
+      this.honValuationService.calculatePaidHonValuation(userId, isEvent),
+    ]);
+
+    const now = new Date();
+    const monthly = this.honValuationService.computeSubscriptionBillingSchedule(
+      'MONTHLY',
+      valuation.valuationWon,
+      now,
+    );
+    const yearly = this.honValuationService.computeSubscriptionBillingSchedule(
+      'YEARLY',
+      valuation.valuationWon,
+      now,
+    );
+
+    return {
+      paymentMode: isEvent ? 'EVENT' : 'LIVE',
+      paidHon: valuation.paidBalance,
+      matchedHon: valuation.matchedHon,
+      honDiscountWon: valuation.valuationWon,
+      guards,
+      monthly,
+      yearly,
+    };
+  }
+
+  /**
+   * 1. 결제 준비 단계 (Command: Request Payment)
+   */
+  async readyPayment(
+    userId: string,
+    amount: number,
+    orderId: string,
+    orderName: string,
+    productType?: string,
+  ): Promise<PaymentAggregate> {
+    const resolvedProductType: PaymentProductType | null = inferProductType(
+      productType,
+      amount,
+    );
+    if (!resolvedProductType) {
+      throw new BadRequestException('유효하지 않은 결제 상품입니다.');
+    }
+
+    const catalogItem = PRODUCT_CATALOG[resolvedProductType];
+    const isHonPurchase = !catalogItem.isSubscription;
+
+    const guards = await this.evaluatePurchaseGuards(userId);
+    if (isHonPurchase && !guards.canBuyHon) {
+      throw new BadRequestException(
+        guards.blockedReasons.hon || 'HON 추가 결제가 불가능합니다.',
+      );
+    }
+    if (resolvedProductType === 'SUB_MONTHLY' && !guards.canBuyMonthly) {
+      throw new BadRequestException(
+        guards.blockedReasons.monthly || '월간 구독 결제가 불가능합니다.',
+      );
+    }
+    if (resolvedProductType === 'SUB_YEARLY' && !guards.canBuyYearly) {
+      throw new BadRequestException(
+        guards.blockedReasons.yearly || '연간 구독 결제가 불가능합니다.',
+      );
+    }
+
+    const isEvent = await this.isEventModeAsync();
+
     // 이벤트 체험 모드에서는 계정당 무료 HON 충전 상한 적용 (어뷰징 방지)
-    if ((await this.isEventModeAsync()) && isHonPurchase) {
+    if (isEvent && isHonPurchase) {
       const priorEventPayments = await prisma.paymentProjection.findMany({
         where: {
           userId,
           status: 'PAID',
           paymentKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX },
         },
-        select: { amount: true },
+        select: { amount: true, productType: true },
       });
 
       const grantedSoFar = priorEventPayments.reduce(
-        (sum, p) => sum + (HON_PACK_AMOUNTS[p.amount] ?? 0),
+        (sum, p) => sum + getHonPackCount(p.productType, p.amount),
         0,
       );
-      const requestedHon = HON_PACK_AMOUNTS[amount] ?? 0;
+      const requestedHon = catalogItem.hon;
 
       if (grantedSoFar + requestedHon > MAX_EVENT_FREE_HON_PER_USER) {
         throw new BadRequestException(
           `이벤트 기간 무료 체험 HON은 계정당 최대 ${MAX_EVENT_FREE_HON_PER_USER} HON까지 충전할 수 있습니다. (현재 이벤트 충전 누적: ${grantedSoFar} HON)`,
         );
       }
+    }
+
+    let originalAmount = catalogItem.amount;
+    let discountAmount = 0;
+    let convertedPaidHon = 0;
+
+    if (isHonPurchase) {
+      if (amount !== catalogItem.amount) {
+        throw new BadRequestException(
+          '결제 금액이 상품 정가와 일치하지 않습니다.',
+        );
+      }
+    } else {
+      const plan = catalogItem.plan!;
+      const valuation =
+        await this.honValuationService.calculatePaidHonValuation(
+          userId,
+          isEvent,
+        );
+      const schedule =
+        this.honValuationService.computeSubscriptionBillingSchedule(
+          plan,
+          valuation.valuationWon,
+        );
+
+      if (amount !== schedule.immediatePayAmount) {
+        throw new BadRequestException(
+          `유료 HON 할인이 반영된 결제 금액(${schedule.immediatePayAmount.toLocaleString()}원)과 요청 금액(${amount.toLocaleString()}원)이 일치하지 않습니다. 화면을 새로고침 후 다시 시도해 주세요.`,
+        );
+      }
+
+      originalAmount = schedule.originalAmount;
+      discountAmount = schedule.discountApplied;
+      convertedPaidHon = valuation.matchedHon;
     }
 
     const paymentId = randomUUID();
@@ -265,6 +457,12 @@ export class PaymentService implements OnModuleInit {
       amount,
       orderId,
       orderName,
+      {
+        productType: resolvedProductType,
+        originalAmount,
+        discountAmount,
+        convertedPaidHon,
+      },
     );
 
     // 이벤트 저장 및 프로젝션 캐싱
@@ -295,6 +493,18 @@ export class PaymentService implements OnModuleInit {
       throw new BadRequestException('결제 금액이 일치하지 않습니다.');
     }
 
+    // 유료 HON 할인 전환 결제인 경우, ready~confirm 사이 다른 탭에서 HON을 소진하지 않았는지 재검증
+    const requiredConvertedHon = Math.max(0, projection.convertedPaidHon ?? 0);
+    if (requiredConvertedHon > 0) {
+      const currentHon = await this.honService.getHon(projection.userId);
+      const currentPaid = currentHon?.paidBalance ?? 0;
+      if (currentPaid < requiredConvertedHon) {
+        throw new BadRequestException(
+          `결제 진행 중 보유 유료 HON이 변동되어 결제를 완료할 수 없습니다. (필요: ${requiredConvertedHon} HON, 현재: ${currentPaid} HON) 다시 시도해 주세요.`,
+        );
+      }
+    }
+
     const events = await this.paymentRepository.getEvents(projection.paymentId);
     const aggregate = PaymentAggregate.rebuild(events);
 
@@ -311,26 +521,45 @@ export class PaymentService implements OnModuleInit {
     // 실제 결제 활성화 시와 완전히 동일한 HON 충전 및 구독 권한 지급
     const userId = projection.userId;
     const paymentId = projection.paymentId;
+    const resolvedProductType = inferProductType(
+      projection.productType,
+      projection.amount,
+    );
 
-    if (amount in HON_PACK_AMOUNTS) {
+    if (
+      resolvedProductType &&
+      !PRODUCT_CATALOG[resolvedProductType].isSubscription
+    ) {
       await this.honService.chargeHon(
         paymentId,
         userId,
-        HON_PACK_AMOUNTS[amount],
+        PRODUCT_CATALOG[resolvedProductType].hon,
       );
-    } else if (amount === 12000) {
+    } else if (
+      resolvedProductType === 'SUB_MONTHLY' ||
+      resolvedProductType === 'SUB_YEARLY'
+    ) {
+      const plan = resolvedProductType === 'SUB_MONTHLY' ? 'MONTHLY' : 'YEARLY';
+      const discountAmount = Math.max(0, projection.discountAmount ?? 0);
+      const convertedPaidHon = Math.max(0, projection.convertedPaidHon ?? 0);
+      const schedule =
+        this.honValuationService.computeSubscriptionBillingSchedule(
+          plan,
+          discountAmount,
+        );
+
       await this.honService.startSubscription(
         paymentId,
         userId,
-        'MONTHLY',
+        plan,
         normalizedKey,
-      );
-    } else if (amount === 100000) {
-      await this.honService.startSubscription(
-        paymentId,
-        userId,
-        'YEARLY',
-        normalizedKey,
+        {
+          endsAt: schedule.endsAt,
+          nextPaymentAt: schedule.nextPaymentAt,
+          creditBalance: schedule.remainingCreditWon,
+          freeUntil: schedule.freeUntil,
+          convertedPaidHon,
+        },
       );
     }
 
@@ -338,7 +567,7 @@ export class PaymentService implements OnModuleInit {
   }
 
   /**
-   * 3. 결제 취소 (Command: Cancel Payment)
+   * 3. 결제 취소 / 부분 환불 (Command: Cancel Payment)
    */
   async cancelPayment(
     paymentId: string,
@@ -357,7 +586,7 @@ export class PaymentService implements OnModuleInit {
       `Cancelling payment ${paymentId} (reason: ${reason || 'N/A'}, amount: ${amount ?? 'full'})`,
     );
 
-    aggregate.cancel(new Date());
+    aggregate.cancel(new Date(), amount, reason);
     await this.save(aggregate);
 
     return aggregate;
@@ -441,6 +670,8 @@ export class PaymentService implements OnModuleInit {
           data: {
             status: 'EXPIRED',
             endsAt: now,
+            creditBalance: 0,
+            freeUntil: null,
           },
         });
       }

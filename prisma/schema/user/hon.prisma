@@ -16,15 +16,17 @@ model Hon {
  * 방문자의 정기 구독 상태 모델
  */
 model Subscription {
-  userId        String   @id @map("user_id")
-  plan          String   @map("plan") // MONTHLY, YEARLY
-  status        String   @map("status") // ACTIVE, CANCELLED, EXPIRED
-  billingKey    String   @map("billing_key") // 포트원 빌링키
-  nextPaymentAt DateTime @map("next_payment_at") // 다음 결제 예정일
-  startsAt      DateTime @map("starts_at")
-  endsAt        DateTime @map("ends_at")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  userId        String    @id @map("user_id")
+  plan          String    @map("plan") // MONTHLY, YEARLY, UNLIMITED
+  status        String    @map("status") // ACTIVE, CANCELLED, EXPIRED
+  billingKey    String    @map("billing_key") // 포트원 빌링키
+  nextPaymentAt DateTime  @map("next_payment_at") // 다음 결제 예정일
+  startsAt      DateTime  @map("starts_at")
+  endsAt        DateTime  @map("ends_at")
+  creditBalance Int       @default(0) @map("credit_balance") // 다음 주기에 차감될 잔여 구독 크레딧(원)
+  freeUntil     DateTime? @map("free_until") // 유료 HON 전환으로 전액 무료 커버되는 종료일
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

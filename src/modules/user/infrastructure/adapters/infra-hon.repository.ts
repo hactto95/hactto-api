@@ -53,6 +53,8 @@ export class InfraHonRepository implements IHonRepository {
       nextPaymentAt: data.nextPaymentAt,
       startsAt: data.startsAt,
       endsAt: data.endsAt,
+      creditBalance: data.creditBalance ?? 0,
+      freeUntil: data.freeUntil ?? null,
     };
 
     await prisma.subscription.upsert({

@@ -156,17 +156,38 @@ export class LottoOcrService {
     let qrEpisode: number | undefined;
     let qrNumbers: number[][] = [];
     let qrUrl: string | undefined;
+    let qrBox:
+      { left: number; top: number; width: number; height: number } | undefined;
     let verificationType: 'QR' | 'ONLINE_OCR' = 'ONLINE_OCR';
     try {
-      // JSQR에 넘길 이미지 데이터 (대용량 이미지에서 QR 인식이 실패하는 것을 방지하기 위해 리사이징)
-      const { data, info } = await sharp(buffer)
-        .resize({ width: 800 })
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true });
-      const qrData = new Uint8ClampedArray(data);
-      const decoded = jsQR(qrData, info.width, info.height);
-      if (decoded) {
+      // 다양한 해상도에서 QR 인식 시도 (작은 이미지 확대 시 흐려짐 방지)
+      const targetWidths = [800, 1200, 500];
+      let decoded: ReturnType<typeof jsQR> = null;
+      let decodedInfo: { width: number; height: number } | null = null;
+
+      for (const width of targetWidths) {
+        try {
+          const { data, info } = await sharp(buffer)
+            .resize({ width, withoutEnlargement: true })
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+          const candidate = jsQR(
+            new Uint8ClampedArray(data),
+            info.width,
+            info.height,
+          );
+          if (candidate?.data) {
+            decoded = candidate;
+            decodedInfo = { width: info.width, height: info.height };
+            break;
+          }
+        } catch {
+          // Try next width
+        }
+      }
+
+      if (decoded && decodedInfo) {
         if (
           !decoded.data.includes('lotto') &&
           !decoded.data.includes('dhlottery')
@@ -178,7 +199,33 @@ export class LottoOcrService {
 
         verificationType = 'QR';
         qrUrl = decoded.data;
-        // Extract episode and numbers from QR URL (e.g. v=1126m011213141516m...)
+
+        if (decoded.location) {
+          const xs = [
+            decoded.location.topLeftCorner.x,
+            decoded.location.topRightCorner.x,
+            decoded.location.bottomLeftCorner.x,
+            decoded.location.bottomRightCorner.x,
+          ];
+          const ys = [
+            decoded.location.topLeftCorner.y,
+            decoded.location.topRightCorner.y,
+            decoded.location.bottomLeftCorner.y,
+            decoded.location.bottomRightCorner.y,
+          ];
+          const minX = Math.max(0, Math.min(...xs) / decodedInfo.width);
+          const minY = Math.max(0, Math.min(...ys) / decodedInfo.height);
+          const maxX = Math.min(1, Math.max(...xs) / decodedInfo.width);
+          const maxY = Math.min(1, Math.max(...ys) / decodedInfo.height);
+          qrBox = {
+            left: minX,
+            top: minY,
+            width: Math.max(0, maxX - minX),
+            height: Math.max(0, maxY - minY),
+          };
+        }
+
+        // Extract episode and numbers from QR URL (e.g. v=0747m011821252728m... or v=1126q...)
         const urlMatch = decoded.data.match(/v=(\d+)(.*)/);
         if (urlMatch) {
           qrEpisode = parseInt(urlMatch[1], 10);
@@ -208,19 +255,30 @@ export class LottoOcrService {
       throw new BadRequestException('이미지(QR) 처리 중 오류가 발생했습니다.');
     }
 
-    // 3. Textract
-    let response;
+    // 3. Textract (QR로 이미 회차·번호가 확정된 경우 Textract 실패 시에도 QR 검증으로 정상 진행)
+    let response: any = { Blocks: [] };
     try {
+      // Textract는 JPEG/PNG만 지원하므로 WebP 등 포맷 호환을 위해 JPEG로 정규화
+      const textractBytes = await sharp(buffer)
+        .jpeg({ quality: 92 })
+        .toBuffer();
       response = await this.textractClient.send(
         new DetectDocumentTextCommand({
-          Document: { Bytes: buffer },
+          Document: { Bytes: textractBytes },
         }),
       );
     } catch (e) {
-      console.error(e);
-      throw new BadRequestException(
-        '이미지 분석에 실패했습니다. 올바른 로또 이미지인지 확인해주세요.',
-      );
+      if (qrEpisode && qrNumbers.length > 0) {
+        console.warn(
+          '[LottoOcrService] Textract unavailable, proceeding with QR-verified data:',
+          (e as Error)?.message || e,
+        );
+      } else {
+        console.error(e);
+        throw new BadRequestException(
+          '이미지 분석에 실패했습니다. 올바른 로또 이미지인지 확인해주세요.',
+        );
+      }
     }
 
     return this.parseTextractAndBlur(
@@ -231,6 +289,7 @@ export class LottoOcrService {
       qrNumbers,
       qrUrl,
       verificationType,
+      qrBox,
     );
   }
 
@@ -242,6 +301,7 @@ export class LottoOcrService {
     qrNumbers?: number[][],
     qrUrl?: string,
     verificationType: 'QR' | 'ONLINE_OCR' = 'QR',
+    qrBox?: { left: number; top: number; width: number; height: number },
   ): Promise<{
     episode: number;
     rank: number;
@@ -286,7 +346,7 @@ export class LottoOcrService {
           if (nums) {
             for (const numStr of nums) {
               const num = parseInt(numStr, 10);
-              if (num > 800 && num < 2000 && num !== 1000) {
+              if (num >= 1 && num < 3000 && num !== 1000) {
                 episode = num;
                 epBlock = b;
                 break;
@@ -312,7 +372,7 @@ export class LottoOcrService {
           if (nums && nums.length <= 2) {
             for (const numStr of nums) {
               const num = parseInt(numStr, 10);
-              if (num > 800 && num < 2000 && num !== 1000) {
+              if (num >= 1 && num < 3000 && num !== 1000) {
                 episode = num;
                 epBlock = b;
                 break;
@@ -486,23 +546,43 @@ export class LottoOcrService {
         }
       };
 
-      // 당첨된 경우만 원본 남김
+      // 당첨된 경우만 원본 남김 (Textract 블록이 없는 QR 단독 폴백 시에는 QR 영역만 블러 처리)
       await extractSnippet(epBlock);
       for (const wb of winningBlocks) {
         await extractSnippet(wb);
       }
 
-      // 배경을 블러 처리 (해상도가 높을 수 있으므로 시그마를 크게 줌)
-      const blurredBuffer = await sharp(buffer).blur(30).toBuffer();
-
-      const finalImage = sharp(blurredBuffer);
       if (snippets.length > 0) {
-        finalImage.composite(snippets);
+        // 배경을 블러 처리하고 회차·당첨 번호 영역만 선명하게 합성
+        const blurredBuffer = await sharp(buffer).blur(30).toBuffer();
+        const finalBuffer = await sharp(blurredBuffer)
+          .composite(snippets)
+          .png()
+          .toBuffer();
+        await fs.promises.writeFile(filePath, finalBuffer);
+      } else if (qrBox && qrBox.width > 0 && qrBox.height > 0) {
+        // Textract 없이 QR로만 검증된 경우: QR 코드 영역만 부분 블러해 개인식별 정보 보호
+        const pad = 0.02;
+        const px = Math.max(0, Math.floor((qrBox.left - pad) * imgW));
+        const py = Math.max(0, Math.floor((qrBox.top - pad) * imgH));
+        const pw = Math.min(
+          imgW - px,
+          Math.max(1, Math.ceil((qrBox.width + pad * 2) * imgW)),
+        );
+        const ph = Math.min(
+          imgH - py,
+          Math.max(1, Math.ceil((qrBox.height + pad * 2) * imgH)),
+        );
+        const blurredQr = await sharp(buffer)
+          .extract({ left: px, top: py, width: pw, height: ph })
+          .blur(20)
+          .toBuffer();
+        const finalBuffer = await sharp(buffer)
+          .composite([{ input: blurredQr, left: px, top: py }])
+          .png()
+          .toBuffer();
+        await fs.promises.writeFile(filePath, finalBuffer);
       }
-
-      const finalBuffer = await finalImage.png().toBuffer();
-
-      await fs.promises.writeFile(filePath, finalBuffer);
     } catch (e) {
       console.error('Blur failed:', e);
       // 블러 처리에 실패해도 분석 결과 자체는 반환함

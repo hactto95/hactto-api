@@ -13,6 +13,11 @@ export interface PaymentProjectionData {
   paymentId: string;
   userId: string;
   amount: number;
+  productType?: string | null;
+  originalAmount?: number | null;
+  discountAmount?: number;
+  convertedPaidHon?: number;
+  refundedAmount?: number;
   orderId: string;
   orderName: string;
   status: string;

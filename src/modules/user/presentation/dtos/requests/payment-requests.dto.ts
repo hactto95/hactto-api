@@ -15,6 +15,10 @@ export class ReadyPaymentRequestDto {
   @IsString()
   @IsNotEmpty()
   orderName: string;
+
+  @IsOptional()
+  @IsString()
+  productType?: string;
 }
 
 export class ConfirmPaymentRequestDto {

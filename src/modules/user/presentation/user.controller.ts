@@ -27,6 +27,7 @@ import { RedisService } from '../../../helpers/redis/application/redis.service';
 import { RequestParser } from '../../../common/utils/request-parser';
 import { HonService, MinigameType } from '../application/hon.service';
 import { PaymentService } from '../application/payment.service';
+import { RefundService } from '../application/refund.service';
 import { BadWordsService } from '../application/bad-words.service';
 import {
   UserProfileStatsService,
@@ -46,6 +47,7 @@ export class UserController {
     private readonly redisService: RedisService,
     private readonly honService: HonService,
     private readonly paymentService: PaymentService,
+    private readonly refundService: RefundService,
     private readonly requestParser: RequestParser,
     private readonly badWordsService: BadWordsService,
     private readonly userProfileStatsService: UserProfileStatsService,
@@ -281,169 +283,10 @@ export class UserController {
       throw new BadRequestException('방문자 ID가 존재하지 않습니다.');
     }
 
-    const inquiry = await prisma.inquiry.findFirst({
-      where: { id: numId, userId },
-      include: { user: { include: { hon: true } } },
-    });
-    if (!inquiry) {
-      throw new NotFoundException('문의 내역을 찾을 수 없습니다.');
-    }
-    if (inquiry.type !== InquiryType.REFUND) {
-      throw new BadRequestException('환불 문의가 아닙니다.');
-    }
-    if (inquiry.refundStatus !== 'PROPOSED') {
-      throw new BadRequestException('최종 승인 대기 상태가 아닙니다.');
-    }
-    if (!inquiry.paymentId) {
-      throw new BadRequestException('연동된 결제 내역이 없습니다.');
-    }
-
-    // Fetch all successful payments for this user
-    const payments = await prisma.paymentProjection.findMany({
-      where: { userId, status: 'PAID' },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (payments.length === 0) {
-      throw new BadRequestException(
-        '환불 가능한 결제 내역이 존재하지 않습니다.',
-      );
-    }
-
-    const latestPayment = payments[0];
-    const isSubscription =
-      latestPayment.amount === 12000 || latestPayment.amount === 100000;
-
-    let totalRefundAmount = 0;
-
-    if (isSubscription) {
-      const paymentDate = latestPayment.createdAt;
-      const now = inquiry.createdAt;
-      const daysSincePayment = Math.floor(
-        (now.getTime() - paymentDate.getTime()) / (1000 * 60 * 60 * 24),
-      );
-      const isWithin7Days = daysSincePayment <= 7;
-
-      const predictions = await prisma.prediction.findMany({
-        where: {
-          userId,
-          createdAt: { gte: paymentDate },
-        },
-        include: { algorithm: true },
-      });
-      const personalPredictions = await prisma.personalPrediction.findMany({
-        where: {
-          userId,
-          createdAt: { gte: paymentDate },
-        },
-      });
-
-      let usedValue = 0;
-      for (const pred of predictions) {
-        const unitHon =
-          (pred as any).listPriceHon && (pred as any).listPriceHon > 0
-            ? (pred as any).listPriceHon
-            : pred.algorithm?.complexity || 0;
-        usedValue += unitHon * 50;
-      }
-      usedValue += personalPredictions.length * 250;
-
-      const paymentAmount = latestPayment.amount;
-      const penalty = Math.floor(paymentAmount * 0.1);
-
-      if (isWithin7Days && usedValue === 0) {
-        totalRefundAmount = paymentAmount;
-      } else {
-        totalRefundAmount = Math.max(0, paymentAmount - penalty - usedValue);
-      }
-
-      if (totalRefundAmount > 0) {
-        const cancelReason = `사용자 구독 환불 최종 수락 (총 환불 금액: ${totalRefundAmount}원)`;
-        await this.paymentService.cancelPayment(
-          latestPayment.paymentId,
-          cancelReason,
-          totalRefundAmount,
-        );
-      }
-
-      await prisma.subscription.updateMany({
-        where: { userId },
-        data: { status: 'EXPIRED', endsAt: new Date() },
-      });
-    } else {
-      // Recalculate amount across all HON payments
-      let totalChargedHon = 0;
-      let totalPaymentAmount = 0;
-      const honPayments = payments.filter(
-        (p) => p.amount === 1000 || p.amount === 3000 || p.amount === 5000,
-      );
-      const paymentRefundLimits = honPayments.map((p) => {
-        let ch = 0;
-        if (p.amount === 1000) ch = 30;
-        else if (p.amount === 3000) ch = 100;
-        else if (p.amount === 5000) ch = 200;
-        totalChargedHon += ch;
-        totalPaymentAmount += p.amount;
-        return { payment: p, chargedHon: ch, refundableLimit: p.amount };
-      });
-
-      const currentPaidBalance = inquiry.user.hon?.paidBalance ?? 0;
-      let remainingHon = 0;
-
-      if (currentPaidBalance > 0 && totalChargedHon > 0) {
-        remainingHon = Math.min(totalChargedHon, currentPaidBalance);
-        const usedHon = totalChargedHon - remainingHon;
-        totalRefundAmount = Math.max(
-          0,
-          Math.floor(totalPaymentAmount * 0.9 - usedHon * 50),
-        );
-      }
-
-      // Execute multi-payment LIFO cancels
-      let pendingRefundAmount = totalRefundAmount;
-      const cancelReason = `사용자 환불 최종 수락 (총 환불 금액: ${totalRefundAmount}원)`;
-
-      for (const limitInfo of paymentRefundLimits) {
-        if (pendingRefundAmount <= 0) break;
-
-        const cancelAmount = Math.min(
-          pendingRefundAmount,
-          limitInfo.refundableLimit,
-        );
-        if (cancelAmount > 0) {
-          await this.paymentService.cancelPayment(
-            limitInfo.payment.paymentId,
-            cancelReason,
-            cancelAmount,
-          );
-          pendingRefundAmount -= cancelAmount;
-        }
-      }
-
-      // Deduct remaining charged HON
-      if (remainingHon > 0) {
-        await this.honService.deductHon(
-          userId,
-          remainingHon,
-          '환불 처리로 인한 회수',
-          true,
-        );
-      }
-    }
-
-    // Update inquiry
-    const updatedInquiry = await prisma.inquiry.update({
-      where: { id: numId },
-      data: {
-        refundStatus: 'CONFIRMED',
-        status: 'ANSWERED',
-        answeredAt: new Date(),
-        answer:
-          inquiry.answer +
-          `\n\n[환불 완료]\n${new Date().toLocaleString()}에 ${totalRefundAmount.toLocaleString()}원 환불 처리가 성공적으로 완료되었습니다.`,
-      },
-    });
-
+    const updatedInquiry = await this.refundService.confirmRefund(
+      numId,
+      userId,
+    );
     return { success: true, data: updatedInquiry };
   }
 
