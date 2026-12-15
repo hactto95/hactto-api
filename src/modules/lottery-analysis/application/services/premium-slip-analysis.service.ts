@@ -139,7 +139,8 @@ export class PremiumSlipAnalysisService {
         ? PREMIUM_SLIP_UPGRADE_HON
         : PREMIUM_SLIP_ANALYSIS_HON;
 
-      // 1. Policy & balance pre-check BEFORE heavy computation
+      // 1. Refund inquiry lock & policy/balance pre-check BEFORE heavy computation
+      await this.honService.assertNoActiveRefundInquiry(userId);
       const decision = await this.premiumAccessPolicy.evaluateSlipAnalysis(
         userId,
         listHon,
@@ -256,6 +257,7 @@ export class PremiumSlipAnalysisService {
     }
 
     try {
+      await this.honService.assertNoActiveRefundInquiry(userId);
       // 0. Resolve current episode & check existing analysis (NORMAL or PREMIUM -> U-PREMIUM upgrade, U-PREMIUM -> 409)
       const targetEpisode = await this.autoSaveService.resolveTargetEpisode();
       const existing = await this.autoSaveService.findExistingInEpisode(

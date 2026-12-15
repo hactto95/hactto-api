@@ -22,9 +22,11 @@ import { UserController } from './presentation/user.controller';
 import { HON_REPOSITORY_TOKEN } from './domain/ports/hon.port';
 import { InfraHonRepository } from './infrastructure/adapters/infra-hon.repository';
 import { HonService } from './application/hon.service';
+import { HonValuationService } from './application/hon-valuation.service';
 import { PAYMENT_REPOSITORY_TOKEN } from './domain/ports/payment.port';
 import { InfraPaymentRepository } from './infrastructure/adapters/infra-payment.repository';
 import { PaymentService } from './application/payment.service';
+import { RefundService } from './application/refund.service';
 import { PaymentController } from './presentation/payment.controller';
 import { BoardController } from './presentation/board.controller';
 import { LottoOcrService } from './application/lotto-ocr.service';
@@ -69,7 +71,9 @@ import { AuthModule } from '../auth/auth.module';
       useClass: InfraPaymentRepository,
     },
     HonService,
+    HonValuationService,
     PaymentService,
+    RefundService,
     LottoOcrService,
     PostArchiveLinkService,
     BadWordsService,
@@ -83,7 +87,9 @@ import { AuthModule } from '../auth/auth.module';
     PERSONAL_ANALYSIS_REPOSITORY_TOKEN,
     USER_REPOSITORY_TOKEN,
     HonService,
+    HonValuationService,
     PaymentService,
+    RefundService,
     HON_REPOSITORY_TOKEN,
     PAYMENT_REPOSITORY_TOKEN,
     BadWordsService,

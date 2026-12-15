@@ -32,6 +32,11 @@ export class InfraPaymentRepository implements IPaymentRepository {
     const data = {
       userId: projection.userId,
       amount: projection.amount,
+      productType: projection.productType ?? null,
+      originalAmount: projection.originalAmount ?? null,
+      discountAmount: projection.discountAmount ?? 0,
+      convertedPaidHon: projection.convertedPaidHon ?? 0,
+      refundedAmount: projection.refundedAmount ?? 0,
       orderId: projection.orderId,
       orderName: projection.orderName,
       status: projection.status,

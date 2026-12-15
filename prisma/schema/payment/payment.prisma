@@ -18,18 +18,23 @@ model PaymentEvent {
  * 결제 리드 모델 (Projection)
  */
 model PaymentProjection {
-  paymentId   String    @id @map("payment_id")
-  userId      String    @map("user_id") // userId -> userId 변경
-  amount      Int       @map("amount")
-  orderId     String    @unique @map("order_id")
-  orderName   String    @map("order_name")
-  status      String    @map("status") // READY, PAID, CANCELLED, FAILED
-  paymentKey  String?   @map("payment_key") // 토스 페이먼츠 키
-  failReason  String?   @map("fail_reason")
-  approvedAt  DateTime? @map("approved_at")
-  cancelledAt DateTime? @map("cancelled_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
+  paymentId        String    @id @map("payment_id")
+  userId           String    @map("user_id") // userId -> userId 변경
+  amount           Int       @map("amount")
+  productType      String?   @map("product_type") // HON_30, HON_100, HON_200, SUB_MONTHLY, SUB_YEARLY
+  originalAmount   Int?      @map("original_amount") // 할인 전 정가
+  discountAmount   Int       @default(0) @map("discount_amount") // 유료 HON 전환 할인액(원)
+  convertedPaidHon Int       @default(0) @map("converted_paid_hon") // 구독 전환으로 차감된 유료 HON 수량
+  refundedAmount   Int       @default(0) @map("refunded_amount") // 누적 환불 금액(원)
+  orderId          String    @unique @map("order_id")
+  orderName        String    @map("order_name")
+  status           String    @map("status") // READY, PAID, PARTIAL_REFUNDED, CANCELLED, FAILED
+  paymentKey       String?   @map("payment_key") // 토스 페이먼츠 키
+  failReason       String?   @map("fail_reason")
+  approvedAt       DateTime? @map("approved_at")
+  cancelledAt      DateTime? @map("cancelled_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   @@index([userId])
   @@map("payment_projection")

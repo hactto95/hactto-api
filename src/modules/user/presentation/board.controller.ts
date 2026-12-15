@@ -723,8 +723,10 @@ export class BoardController {
           : undefined,
       },
       include: {
+        user: { select: { id: true, nickname: true, avatarUrl: true } },
         attachments: true,
         archiveLinks: { orderBy: { id: 'asc' } },
+        _count: { select: { likes: true, comments: true } },
       },
     });
 
@@ -862,8 +864,10 @@ export class BoardController {
         }),
       },
       include: {
+        user: { select: { id: true, nickname: true, avatarUrl: true } },
         attachments: true,
         archiveLinks: { orderBy: { id: 'asc' } },
+        _count: { select: { likes: true, comments: true } },
       },
     });
 

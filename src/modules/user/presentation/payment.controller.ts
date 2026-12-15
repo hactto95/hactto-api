@@ -38,6 +38,15 @@ export class PaymentController {
     return { mode: config.mode };
   }
 
+  @Get('subscription-preview')
+  async getSubscriptionPreview() {
+    const userId = this.requestParser.getUserId();
+    if (!userId) {
+      throw new BadRequestException('User ID가 필요합니다.');
+    }
+    return this.paymentService.getSubscriptionPreview(userId);
+  }
+
   @Get(':id')
   async get(@Param('id') id: string): Promise<PaymentResponseDto> {
     const aggregate = await this.paymentService.getPayment(id);
@@ -54,12 +63,21 @@ export class PaymentController {
     if (!userId) {
       throw new BadRequestException('User ID가 필요합니다.');
     }
-    const aggregate = await this.paymentService.readyPayment(
-      userId,
-      dto.amount,
-      dto.orderId,
-      dto.orderName,
-    );
+    const aggregate =
+      dto.productType !== undefined
+        ? await this.paymentService.readyPayment(
+            userId,
+            dto.amount,
+            dto.orderId,
+            dto.orderName,
+            dto.productType,
+          )
+        : await this.paymentService.readyPayment(
+            userId,
+            dto.amount,
+            dto.orderId,
+            dto.orderName,
+          );
     return plainToInstance(ReadyPaymentResponseDto, aggregate.toProjection(), {
       excludeExtraneousValues: true,
     });
