@@ -12,6 +12,7 @@ export interface Response<T> {
   message: string;
   statusCode: number;
   data: T;
+  meta?: Record<string, unknown>;
 }
 
 @Injectable()
@@ -30,6 +31,7 @@ export class ResponseTransformInterceptor<T> implements NestInterceptor<
         message: message || data?.message || '',
         statusCode: context.switchToHttp().getResponse().statusCode,
         data: data?.data || data,
+        ...(data?.meta !== undefined ? { meta: data.meta } : {}),
       })),
     );
   }
