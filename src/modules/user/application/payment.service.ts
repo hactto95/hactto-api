@@ -196,27 +196,39 @@ export class PaymentService implements OnModuleInit {
       );
     }
 
-    // 구독 정보 조회
+    // 구독 정보 조회 (활성 또는 해지 예약 중인 유효 구독)
     const subscription = await prisma.subscription.findFirst({
       where: {
         userId,
-        status: 'ACTIVE',
+        OR: [
+          { status: 'ACTIVE' },
+          { status: 'CANCELLED', endsAt: { gt: new Date() } },
+        ],
       },
+      orderBy: { endsAt: 'desc' },
     });
 
     const isHonPurchase = amount in HON_PACK_AMOUNTS;
 
     if (subscription) {
-      if (isHonPurchase) {
-        throw new BadRequestException(
-          '구독 중에는 HON 추가 결제가 불가능합니다.',
-        );
-      }
+      if (subscription.status === 'CANCELLED') {
+        if (!isHonPurchase) {
+          throw new BadRequestException(
+            '해지 예약된 구독권의 유효기간 만료 후 새 구독권을 구매할 수 있습니다.',
+          );
+        }
+      } else {
+        if (isHonPurchase) {
+          throw new BadRequestException(
+            '구독 중에는 HON 추가 결제가 불가능합니다.',
+          );
+        }
 
-      if (subscription.plan === 'YEARLY' && amount === 12000) {
-        throw new BadRequestException(
-          '연간 구독 중에는 월간 구독 결제가 불가능합니다.',
-        );
+        if (subscription.plan === 'YEARLY' && amount === 12000) {
+          throw new BadRequestException(
+            '연간 구독 중에는 월간 구독 결제가 불가능합니다.',
+          );
+        }
       }
     }
 

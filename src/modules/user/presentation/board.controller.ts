@@ -29,7 +29,10 @@ import { diskStorage } from 'multer';
 import * as fs from 'fs';
 import * as path from 'path';
 import { LottoOcrService } from '../application/lotto-ocr.service';
-import { PostArchiveLinkService } from '../application/post-archive-link.service';
+import {
+  PostArchiveLinkService,
+  parsePredictionNumbers,
+} from '../application/post-archive-link.service';
 import {
   extractPlainTextFromHtml,
   sanitizeBoardHtml,
@@ -46,6 +49,16 @@ import {
 @Controller('user/board')
 export class BoardController {
   private readonly logger = new Logger(BoardController.name);
+  private static readonly HIGHLIGHTS_CACHE_KEY = 'board:highlights:v1';
+  private static readonly HIGHLIGHTS_CACHE_TTL = 60;
+
+  private async invalidateHighlightsCache(): Promise<void> {
+    try {
+      await this.redisService.del(BoardController.HIGHLIGHTS_CACHE_KEY);
+    } catch (err) {
+      this.logger.warn('Failed to invalidate board highlights cache:', err);
+    }
+  }
 
   constructor(
     private readonly requestParser: RequestParser,
@@ -57,7 +70,7 @@ export class BoardController {
   @ApiOperation({ summary: 'Get posts with pagination and category filter' })
   @Get()
   async getPosts(
-    @Query('category') category?: BoardCategory,
+    @Query('category') category?: BoardCategory | 'ALL',
     @Query('sort') sort: 'latest' | 'likes' | 'views' = 'latest',
     @Query('rank') rank?: string,
     @Query('round') round?: string,
@@ -65,13 +78,17 @@ export class BoardController {
     @Query('target') target?: 'all' | 'title' | 'content' | 'author',
     @Query('page') pageStr: string = '1',
     @Query('limit') limitStr: string = '15',
+    @Query('aiOnly') aiOnly?: string,
   ) {
-    const page = parseInt(pageStr, 10) || 1;
-    const limit = parseInt(limitStr, 10) || 15;
+    const page = Math.max(1, parseInt(pageStr, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(limitStr, 10) || 15));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
-    if (category) {
+    const where: any = {
+      isDeleted: false,
+      isBlocked: false,
+    };
+    if (category && category !== 'ALL') {
       where.category = category;
       if (category === BoardCategory.WINNING) {
         if (rank) {
@@ -81,6 +98,9 @@ export class BoardController {
           where.lottoRound = parseInt(round, 10);
         }
       }
+    }
+    if (aiOnly === 'true') {
+      where.isAi = true;
     }
 
     if (query) {
@@ -122,20 +142,141 @@ export class BoardController {
               select: { likes: true, comments: true, archiveLinks: true },
             },
             attachments: true,
+            archiveLinks: {
+              take: 1,
+              orderBy: { id: 'asc' },
+              select: { episode: true, numbers: true },
+            },
           },
         }),
         prisma.post.count({ where }),
       ]);
 
+      const normalized = posts.map((post: any) => {
+        const firstLink = Array.isArray(post.archiveLinks)
+          ? post.archiveLinks[0]
+          : null;
+        const parsedNumbers = firstLink
+          ? parsePredictionNumbers(firstLink.numbers)
+          : [];
+        const rest = { ...post };
+        delete rest.archiveLinks;
+        return {
+          ...rest,
+          archivePreview:
+            firstLink && parsedNumbers.length >= 6
+              ? {
+                  episode: firstLink.episode,
+                  numbers: parsedNumbers.slice(0, 6),
+                }
+              : null,
+        };
+      });
+
       return {
         success: true,
-        data: posts,
+        data: normalized,
         meta: { total, page, limit },
       };
     } catch (err: any) {
       this.logger.error('Failed to get posts:', err);
       throw err;
     }
+  }
+
+  @ApiOperation({
+    summary: 'Get cached board highlights for sidebar and dashboard',
+  })
+  @Get('highlights')
+  async getHighlights() {
+    try {
+      const cached = await this.redisService.get(
+        BoardController.HIGHLIGHTS_CACHE_KEY,
+      );
+      if (cached) {
+        return { success: true, data: JSON.parse(cached) };
+      }
+    } catch (err) {
+      this.logger.warn('Failed to read board highlights cache:', err);
+    }
+
+    const activeWhere = { isDeleted: false, isBlocked: false };
+    const summarySelect = {
+      id: true,
+      category: true,
+      title: true,
+      imageUrl: true,
+      lottoRank: true,
+      lottoRound: true,
+      verificationType: true,
+      viewCount: true,
+      createdAt: true,
+      isAi: true,
+      isAdmin: true,
+      aiPostType: true,
+      user: { select: { id: true, nickname: true, avatarUrl: true } },
+      _count: { select: { likes: true, comments: true, archiveLinks: true } },
+      attachments: { take: 1, select: { id: true, imageUrl: true } },
+    };
+
+    const [hotPosts, latestAiPosts, recentWinnings, groupedCounts] =
+      await Promise.all([
+        prisma.post.findMany({
+          where: activeWhere,
+          orderBy: [
+            { likes: { _count: 'desc' } },
+            { viewCount: 'desc' },
+            { createdAt: 'desc' },
+          ],
+          take: 5,
+          select: summarySelect,
+        }),
+        prisma.post.findMany({
+          where: { ...activeWhere, isAi: true },
+          orderBy: { createdAt: 'desc' },
+          take: 3,
+          select: summarySelect,
+        }),
+        prisma.post.findMany({
+          where: { ...activeWhere, category: BoardCategory.WINNING },
+          orderBy: { createdAt: 'desc' },
+          take: 4,
+          select: summarySelect,
+        }),
+        prisma.post.groupBy({
+          by: ['category'],
+          where: activeWhere,
+          _count: { _all: true },
+        }),
+      ]);
+
+    const categoryCounts = { ALL: 0, FREE: 0, KNOWHOW: 0, WINNING: 0 };
+    for (const row of groupedCounts) {
+      const cnt = row._count._all;
+      if (row.category in categoryCounts) {
+        categoryCounts[row.category as keyof typeof categoryCounts] = cnt;
+      }
+      categoryCounts.ALL += cnt;
+    }
+
+    const payload = {
+      hotPosts,
+      latestAiPosts,
+      recentWinnings,
+      categoryCounts,
+    };
+
+    try {
+      await this.redisService.set(
+        BoardController.HIGHLIGHTS_CACHE_KEY,
+        JSON.stringify(payload),
+        BoardController.HIGHLIGHTS_CACHE_TTL,
+      );
+    } catch (err) {
+      this.logger.warn('Failed to write board highlights cache:', err);
+    }
+
+    return { success: true, data: payload };
   }
 
   private isBotOrPrefetchRequest(): boolean {
@@ -592,6 +733,8 @@ export class BoardController {
         post.archiveLinks ?? [],
       );
 
+    await this.invalidateHighlightsCache();
+
     return {
       success: true,
       data: {
@@ -729,6 +872,8 @@ export class BoardController {
         updatedPost.archiveLinks ?? [],
       );
 
+    await this.invalidateHighlightsCache();
+
     return {
       success: true,
       data: {
@@ -794,6 +939,7 @@ export class BoardController {
     }
 
     await prisma.post.delete({ where: { id: numId } });
+    await this.invalidateHighlightsCache();
     return { success: true };
   }
 
