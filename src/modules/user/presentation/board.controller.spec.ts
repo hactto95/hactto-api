@@ -8,6 +8,7 @@ jest.mock('../../../libs/prisma', () => ({
       findMany: jest.fn(),
       count: jest.fn(),
       findUnique: jest.fn(),
+      groupBy: jest.fn(),
     },
     $executeRaw: jest.fn(),
   },
@@ -25,6 +26,9 @@ describe('BoardController - View Count & Sorting', () => {
     analyzeLottoImage: jest.Mock;
   };
   let mockRedisService: {
+    get: jest.Mock;
+    set: jest.Mock;
+    del: jest.Mock;
     setNx: jest.Mock;
     validateMasterKey: jest.Mock;
   };
@@ -67,6 +71,9 @@ describe('BoardController - View Count & Sorting', () => {
     };
 
     mockRedisService = {
+      get: jest.fn().mockResolvedValue(null),
+      set: jest.fn().mockResolvedValue(undefined),
+      del: jest.fn().mockResolvedValue(undefined),
       setNx: jest.fn().mockResolvedValue(true),
       validateMasterKey: jest.fn().mockResolvedValue(false),
     };
@@ -229,6 +236,118 @@ describe('BoardController - View Count & Sorting', () => {
         lottoIdentifier: 'online:1150:abc123',
         verificationType: 'ONLINE_OCR',
       });
+    });
+  });
+
+  describe('getPosts filtering & archivePreview', () => {
+    it('omits category filter when category is ALL, applies isAi when aiOnly is true, and parses archivePreview', async () => {
+      (prisma.post.findMany as jest.Mock).mockResolvedValue([
+        {
+          ...samplePost,
+          id: 101,
+          isAi: true,
+          archiveLinks: [{ episode: 1254, numbers: '3,11,19,27,34,42' }],
+        },
+      ]);
+      (prisma.post.count as jest.Mock).mockResolvedValue(1);
+
+      const res = await controller.getPosts(
+        'ALL' as any,
+        'latest',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        '1',
+        '15',
+        'true',
+      );
+
+      expect(prisma.post.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            isDeleted: false,
+            isBlocked: false,
+            isAi: true,
+          }),
+          include: expect.objectContaining({
+            archiveLinks: {
+              take: 1,
+              orderBy: { id: 'asc' },
+              select: { episode: true, numbers: true },
+            },
+          }),
+        }),
+      );
+      const findManyArg = (prisma.post.findMany as jest.Mock).mock.calls[0][0];
+      expect(findManyArg.where.category).toBeUndefined();
+      expect(res.data[0].archivePreview).toEqual({
+        episode: 1254,
+        numbers: [3, 11, 19, 27, 34, 42],
+      });
+    });
+
+    it('returns archivePreview as null when post has no archiveLinks', async () => {
+      (prisma.post.findMany as jest.Mock).mockResolvedValue([
+        { ...samplePost, archiveLinks: [] },
+      ]);
+      (prisma.post.count as jest.Mock).mockResolvedValue(1);
+
+      const res = await controller.getPosts(BoardCategory.FREE, 'latest');
+
+      expect(res.data[0].archivePreview).toBeNull();
+    });
+  });
+
+  describe('getHighlights', () => {
+    it('returns cached highlights from Redis on cache hit', async () => {
+      const cached = {
+        hotPosts: [{ id: 1, title: 'Hot' }],
+        latestAiPosts: [{ id: 2, title: 'AI' }],
+        recentWinnings: [{ id: 3, title: 'Win', lottoRank: 3 }],
+        categoryCounts: { ALL: 10, FREE: 4, KNOWHOW: 4, WINNING: 2 },
+      };
+      mockRedisService.get.mockResolvedValue(JSON.stringify(cached));
+
+      const res = await controller.getHighlights();
+
+      expect(res).toEqual({ success: true, data: cached });
+      expect(prisma.post.findMany).not.toHaveBeenCalled();
+    });
+
+    it('queries Prisma and caches result in Redis for 60s on cache miss', async () => {
+      mockRedisService.get.mockResolvedValue(null);
+      (prisma.post.findMany as jest.Mock)
+        .mockResolvedValueOnce([{ ...samplePost, id: 10 }])
+        .mockResolvedValueOnce([{ ...samplePost, id: 11, isAi: true }])
+        .mockResolvedValueOnce([
+          {
+            ...samplePost,
+            id: 12,
+            category: BoardCategory.WINNING,
+            lottoRank: 4,
+          },
+        ]);
+      (prisma.post.groupBy as jest.Mock).mockResolvedValue([
+        { category: BoardCategory.FREE, _count: { _all: 5 } },
+        { category: BoardCategory.KNOWHOW, _count: { _all: 7 } },
+        { category: BoardCategory.WINNING, _count: { _all: 3 } },
+      ]);
+
+      const res = await controller.getHighlights();
+
+      expect(res.success).toBe(true);
+      expect(res.data.categoryCounts).toEqual({
+        ALL: 15,
+        FREE: 5,
+        KNOWHOW: 7,
+        WINNING: 3,
+      });
+      expect(mockRedisService.set).toHaveBeenCalledWith(
+        'board:highlights:v1',
+        expect.any(String),
+        60,
+      );
     });
   });
 });
