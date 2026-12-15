@@ -48,6 +48,7 @@ describe('PaymentService (Event Mode & Auto Revocation)', () => {
     honService = {
       chargeHon: jest.fn().mockResolvedValue(undefined),
       startSubscription: jest.fn().mockResolvedValue(undefined),
+      getHon: jest.fn().mockResolvedValue({ freeBalance: 0, paidBalance: 0 }),
     } as unknown as jest.Mocked<HonService>;
 
     paymentService = new PaymentService(paymentRepository, honService);
@@ -211,5 +212,70 @@ describe('PaymentService (Event Mode & Auto Revocation)', () => {
     });
     expect(paymentService.isEventMode()).toBe(false);
     expect(prisma.adminSiteSetting.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks HON single purchase during CANCELLED subscription before endsAt (lower-model guard)', async () => {
+    (prisma.inquiry.findFirst as jest.Mock).mockResolvedValue(null);
+    (prisma.subscription.findFirst as jest.Mock).mockResolvedValue({
+      userId: 'user-1',
+      plan: 'MONTHLY',
+      status: 'CANCELLED',
+      endsAt: new Date(Date.now() + 86_400_000),
+    });
+
+    await expect(
+      paymentService.readyPayment(
+        'user-1',
+        1000,
+        'order-hon-blocked',
+        '30 HON',
+        'HON_30',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('blocks duplicate MONTHLY subscription while ACTIVE MONTHLY is active', async () => {
+    (prisma.inquiry.findFirst as jest.Mock).mockResolvedValue(null);
+    (prisma.subscription.findFirst as jest.Mock).mockResolvedValue({
+      userId: 'user-1',
+      plan: 'MONTHLY',
+      status: 'ACTIVE',
+      endsAt: new Date(Date.now() + 86_400_000),
+    });
+
+    await expect(
+      paymentService.readyPayment(
+        'user-1',
+        12000,
+        'order-dup-monthly',
+        '월간 무제한 구독',
+        'SUB_MONTHLY',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects confirmPayment if paidBalance dropped below convertedPaidHon after readyPayment', async () => {
+    paymentRepository.getProjectionByOrderId.mockResolvedValue({
+      paymentId: 'pay-race',
+      userId: 'user-1',
+      amount: 7000,
+      productType: 'SUB_MONTHLY',
+      originalAmount: 12000,
+      discountAmount: 5000,
+      convertedPaidHon: 200,
+      orderId: 'order-race',
+      orderName: '월간 무제한 구독',
+      status: 'READY',
+    } as never);
+    honService.getHon.mockResolvedValue({
+      userId: 'user-1',
+      freeBalance: 50,
+      paidBalance: 100, // User spent 100 HON in another tab before confirm
+    });
+
+    await expect(
+      paymentService.confirmPayment('order-race', 'key-1', 7000),
+    ).rejects.toThrow(BadRequestException);
+    expect(honService.startSubscription).not.toHaveBeenCalled();
   });
 });

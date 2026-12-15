@@ -20,6 +20,7 @@ describe('GeneratePredictionHandler', () => {
     })),
   };
   const mockHonService = {
+    assertNoActiveRefundInquiry: jest.fn(),
     ensureSufficientHon: jest.fn(),
     deductHon: jest.fn(),
     chargeHon: jest.fn(),

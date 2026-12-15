@@ -3,13 +3,25 @@ import {
   PaymentProjectionData,
 } from '../ports/payment.port';
 
+export interface PaymentCreateMetadata {
+  productType?: string | null;
+  originalAmount?: number | null;
+  discountAmount?: number;
+  convertedPaidHon?: number;
+}
+
 export class PaymentAggregate {
   private paymentId: string;
   private userId: string;
   private amount: number;
+  private productType?: string | null;
+  private originalAmount?: number | null;
+  private discountAmount: number = 0;
+  private convertedPaidHon: number = 0;
+  private refundedAmount: number = 0;
   private orderId: string;
   private orderName: string;
-  private status: string; // READY, PAID, CANCELLED, FAILED
+  private status: string; // READY, PAID, PARTIAL_REFUNDED, CANCELLED, FAILED
   private paymentKey?: string | null;
   private failReason?: string | null;
   private approvedAt?: Date | null;
@@ -27,6 +39,7 @@ export class PaymentAggregate {
     amount: number,
     orderId: string,
     orderName: string,
+    metadata?: PaymentCreateMetadata,
   ): PaymentAggregate {
     const aggregate = new PaymentAggregate();
     aggregate.apply(
@@ -34,7 +47,16 @@ export class PaymentAggregate {
         paymentId,
         version: 1,
         eventType: 'PaymentRequested',
-        payload: { userId, amount, orderId, orderName },
+        payload: {
+          userId,
+          amount,
+          orderId,
+          orderName,
+          productType: metadata?.productType ?? null,
+          originalAmount: metadata?.originalAmount ?? null,
+          discountAmount: metadata?.discountAmount ?? 0,
+          convertedPaidHon: metadata?.convertedPaidHon ?? 0,
+        },
       },
       true,
     );
@@ -86,19 +108,33 @@ export class PaymentAggregate {
     );
   }
 
-  // 결제 취소 처리
-  public cancel(cancelledAt: Date): void {
-    if (this.status !== 'PAID') {
+  // 결제 취소/부분환불 처리
+  public cancel(
+    cancelledAt: Date,
+    cancelAmount?: number,
+    reason?: string,
+  ): void {
+    if (this.status !== 'PAID' && this.status !== 'PARTIAL_REFUNDED') {
       throw new Error(
         `Invalid state transition. Cannot cancel from ${this.status}`,
       );
     }
+    const remaining = Math.max(0, this.amount - this.refundedAmount);
+    const resolvedCancelAmount =
+      cancelAmount !== undefined
+        ? Math.min(remaining, Math.max(0, cancelAmount))
+        : remaining;
+
     this.apply(
       {
         paymentId: this.paymentId,
         version: this.version + 1,
         eventType: 'PaymentCancelled',
-        payload: { cancelledAt },
+        payload: {
+          cancelledAt,
+          cancelAmount: resolvedCancelAmount,
+          reason: reason ?? null,
+        },
       },
       true,
     );
@@ -117,6 +153,11 @@ export class PaymentAggregate {
       paymentId: this.paymentId,
       userId: this.userId,
       amount: this.amount,
+      productType: this.productType ?? null,
+      originalAmount: this.originalAmount ?? null,
+      discountAmount: this.discountAmount,
+      convertedPaidHon: this.convertedPaidHon,
+      refundedAmount: this.refundedAmount,
       orderId: this.orderId,
       orderName: this.orderName,
       status: this.status,
@@ -142,6 +183,11 @@ export class PaymentAggregate {
         this.paymentId = event.paymentId;
         this.userId = event.payload.userId;
         this.amount = event.payload.amount;
+        this.productType = event.payload.productType ?? null;
+        this.originalAmount = event.payload.originalAmount ?? null;
+        this.discountAmount = event.payload.discountAmount ?? 0;
+        this.convertedPaidHon = event.payload.convertedPaidHon ?? 0;
+        this.refundedAmount = 0;
         this.orderId = event.payload.orderId;
         this.orderName = event.payload.orderName;
         this.status = 'READY';
@@ -155,10 +201,20 @@ export class PaymentAggregate {
         this.status = 'FAILED';
         this.failReason = event.payload.failReason;
         break;
-      case 'PaymentCancelled':
-        this.status = 'CANCELLED';
+      case 'PaymentCancelled': {
+        const cancelledChunk =
+          typeof event.payload.cancelAmount === 'number'
+            ? event.payload.cancelAmount
+            : Math.max(0, this.amount - this.refundedAmount);
+        this.refundedAmount = Math.min(
+          this.amount,
+          this.refundedAmount + cancelledChunk,
+        );
+        this.status =
+          this.refundedAmount < this.amount ? 'PARTIAL_REFUNDED' : 'CANCELLED';
         this.cancelledAt = new Date(event.payload.cancelledAt);
         break;
+      }
     }
     this.version = event.version;
     if (isNew) {

@@ -49,10 +49,8 @@ import {
   USER_REPOSITORY_TOKEN,
 } from '../../user/domain/ports/user.port';
 import { HonService } from '../../user/application/hon.service';
-import {
-  EVENT_PAYMENT_KEY_PREFIX,
-  PaymentService,
-} from '../../user/application/payment.service';
+import { PaymentService } from '../../user/application/payment.service';
+import { RefundService } from '../../user/application/refund.service';
 import { RedisService } from '../../../helpers/redis/application/redis.service';
 import { BadWordsService } from '../../user/application/bad-words.service';
 import { AppGateway } from '../../../app.gateway';
@@ -79,6 +77,7 @@ export class ManagerController {
     private readonly userRepository: IUserRepository,
     private readonly honService: HonService,
     private readonly paymentService: PaymentService,
+    private readonly refundService: RefundService,
     private readonly redisService: RedisService,
     private readonly badWordsService: BadWordsService,
     private readonly appGateway: AppGateway,
@@ -112,109 +111,18 @@ export class ManagerController {
       },
     });
 
-    // Calculate refund details for REFUND inquiries
+    // Calculate detailed refund breakdown for REFUND inquiries via single RefundService
     const enrichedInquiries = await Promise.all(
       inquiries.map(async (inq) => {
         if (inq.type === 'REFUND') {
-          // Find all successful real payments (exclude event-free trial grants)
-          const payments = await prisma.paymentProjection.findMany({
-            where: {
-              userId: inq.userId,
-              status: 'PAID',
-              NOT: { paymentKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX } },
-            },
-            orderBy: { createdAt: 'desc' },
-          });
-
-          if (payments.length > 0) {
-            let totalChargedHon = 0;
-            let totalPaymentAmount = 0;
-            for (const p of payments) {
-              let ch = 0;
-              if (p.amount === 1000) ch = 30;
-              else if (p.amount === 3000) ch = 100;
-              else if (p.amount === 5000) ch = 200;
-              if (ch > 0) {
-                totalChargedHon += ch;
-                totalPaymentAmount += p.amount;
-              }
-            }
-
-            const currentFree = inq.user.hon?.freeBalance ?? 0;
-            const currentPaid = inq.user.hon?.paidBalance ?? 0;
-            const totalBalance = currentFree + currentPaid;
-            let refundAmount = 0;
-
-            const latestPayment = payments[0];
-            const isSubscription =
-              latestPayment.amount === 12000 || latestPayment.amount === 100000;
-
-            if (isSubscription) {
-              const paymentDate = latestPayment.createdAt;
-              const now = inq.createdAt;
-              const daysSincePayment = Math.floor(
-                (now.getTime() - paymentDate.getTime()) / (1000 * 60 * 60 * 24),
-              );
-              const isWithin7Days = daysSincePayment <= 7;
-
-              const predictions = await prisma.prediction.findMany({
-                where: {
-                  userId: inq.userId,
-                  createdAt: { gte: paymentDate },
-                },
-                include: { algorithm: true },
-              });
-              const personalPredictions =
-                await prisma.personalPrediction.findMany({
-                  where: {
-                    userId: inq.userId,
-                    createdAt: { gte: paymentDate },
-                  },
-                });
-
-              let usedValue = 0;
-              for (const pred of predictions) {
-                const unitHon =
-                  (pred as any).listPriceHon && (pred as any).listPriceHon > 0
-                    ? (pred as any).listPriceHon
-                    : pred.algorithm?.complexity || 0;
-                usedValue += unitHon * 50;
-              }
-              usedValue += personalPredictions.length * 250;
-
-              const paymentAmount = latestPayment.amount;
-              const penalty = Math.floor(paymentAmount * 0.1);
-
-              if (isWithin7Days && usedValue === 0) {
-                refundAmount = paymentAmount; // 100% 환불
-              } else {
-                refundAmount = Math.max(0, paymentAmount - penalty - usedValue);
-              }
-            } else {
-              if (currentPaid > 0 && totalChargedHon > 0) {
-                const remainingHon = Math.min(totalChargedHon, currentPaid);
-                const usedHon = totalChargedHon - remainingHon;
-                refundAmount = Math.max(
-                  0,
-                  Math.floor(totalPaymentAmount * 0.9 - usedHon * 50),
-                );
-              }
-            }
-
-            return {
-              ...inq,
-              paymentInfo: {
-                paymentId: payments[0].paymentId, // for backward compatibility/reference
-                amount: isSubscription
-                  ? latestPayment.amount
-                  : totalPaymentAmount,
-                chargedHon: totalChargedHon,
-                currentBalance: totalBalance,
-                calculatedRefundAmount: refundAmount,
-                createdAt: payments[0].createdAt,
-              },
-            };
-          }
+          const paymentInfo = await this.refundService.getAdminRefundPreview(
+            inq.userId,
+            inq.createdAt,
+          );
+          return {
+            ...inq,
+            paymentInfo,
+          };
         }
         return inq;
       }),
@@ -254,124 +162,7 @@ export class ManagerController {
     if (isNaN(numId))
       throw new BadRequestException('올바르지 않은 ID 형식입니다.');
 
-    const inquiry = await prisma.inquiry.findUnique({
-      where: { id: numId },
-      include: { user: { include: { hon: true } } },
-    });
-    if (!inquiry) {
-      throw new NotFoundException('문의 내역을 찾을 수 없습니다.');
-    }
-    if (inquiry.type !== 'REFUND') {
-      throw new BadRequestException('환불 문의가 아닙니다.');
-    }
-
-    const payments = await prisma.paymentProjection.findMany({
-      where: {
-        userId: inquiry.userId,
-        status: 'PAID',
-        NOT: { paymentKey: { startsWith: EVENT_PAYMENT_KEY_PREFIX } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (payments.length === 0) {
-      throw new BadRequestException(
-        '환불 가능한 결제 내역이 존재하지 않습니다.',
-      );
-    }
-
-    let totalChargedHon = 0;
-    let totalPaymentAmount = 0;
-    for (const p of payments) {
-      let ch = 0;
-      if (p.amount === 1000) ch = 30;
-      else if (p.amount === 3000) ch = 100;
-      else if (p.amount === 5000) ch = 200;
-      if (ch > 0) {
-        totalChargedHon += ch;
-        totalPaymentAmount += p.amount;
-      }
-    }
-
-    const currentPaid = inquiry.user.hon?.paidBalance ?? 0;
-
-    let refundAmount = 0;
-    let usedValue = 0;
-
-    // 구독인지 판단
-    const latestPayment = payments[0];
-    const isSubscription =
-      latestPayment.amount === 12000 || latestPayment.amount === 100000;
-
-    if (isSubscription) {
-      const paymentDate = latestPayment.createdAt;
-      const now = inquiry.createdAt;
-      const daysSincePayment = Math.floor(
-        (now.getTime() - paymentDate.getTime()) / (1000 * 60 * 60 * 24),
-      );
-      const isWithin7Days = daysSincePayment <= 7;
-
-      const predictions = await prisma.prediction.findMany({
-        where: {
-          userId: inquiry.userId,
-          createdAt: { gte: paymentDate },
-        },
-        include: { algorithm: true },
-      });
-      const personalPredictions = await prisma.personalPrediction.findMany({
-        where: {
-          userId: inquiry.userId,
-          createdAt: { gte: paymentDate },
-        },
-      });
-
-      for (const pred of predictions) {
-        const unitHon =
-          (pred as any).listPriceHon && (pred as any).listPriceHon > 0
-            ? (pred as any).listPriceHon
-            : pred.algorithm?.complexity || 0;
-        usedValue += unitHon * 50;
-      }
-      usedValue += personalPredictions.length * 250;
-
-      const paymentAmount = latestPayment.amount;
-      const penalty = Math.floor(paymentAmount * 0.1);
-
-      if (isWithin7Days && usedValue === 0) {
-        refundAmount = paymentAmount; // 100% 환불
-      } else {
-        refundAmount = paymentAmount - penalty - usedValue;
-      }
-
-      refundAmount = Math.max(0, refundAmount);
-    } else {
-      // 기존 HON 환불 로직
-      if (currentPaid > 0 && totalChargedHon > 0) {
-        const remainingHon = Math.min(totalChargedHon, currentPaid);
-        const usedHon = totalChargedHon - remainingHon;
-        refundAmount = Math.max(
-          0,
-          Math.floor(totalPaymentAmount * 0.9 - usedHon * 50),
-        );
-      }
-    }
-
-    let answer = '';
-    if (isSubscription) {
-      answer = `환불 예정 금액은 ${refundAmount.toLocaleString()}원입니다. 환불하시겠습니까?\n(정기구독 환불: 위약금 및 서비스 사용 금액 ${usedValue.toLocaleString()}원 공제 반영)`;
-    } else {
-      answer = `환불 예정 금액은 ${refundAmount.toLocaleString()}원입니다. 환불하시겠습니까?\n(가입 이벤트로 지급된 50 HON은 보유 HON에서 제외되고 계산되며, 문의 이후 추가로 사용된 HON이 있다면 환불 금액은 달라질 수 있습니다.)`;
-    }
-
-    const updatedInquiry = await prisma.inquiry.update({
-      where: { id: numId },
-      data: {
-        answer,
-        refundStatus: 'PROPOSED',
-        paymentId: payments[0].paymentId, // Keep one paymentId references for schema compatibility
-      },
-    });
-
+    const updatedInquiry = await this.refundService.proposeRefund(numId);
     return { success: true, data: updatedInquiry };
   }
 

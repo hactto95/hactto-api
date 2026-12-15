@@ -28,6 +28,7 @@ describe('PersonalAnalysisAutoSaveService', () => {
   let commandBus: { execute: jest.Mock };
   let honService: {
     isEffectiveSubscriber: jest.Mock;
+    assertNoActiveRefundInquiry: jest.Mock;
     ensureSufficientHon: jest.Mock;
     deductHon: jest.Mock;
   };
@@ -83,6 +84,7 @@ describe('PersonalAnalysisAutoSaveService', () => {
     jest.clearAllMocks();
     commandBus = { execute: jest.fn().mockResolvedValue(mockDomainAnalysis) };
     honService = {
+      assertNoActiveRefundInquiry: jest.fn().mockResolvedValue(undefined),
       isEffectiveSubscriber: jest.fn().mockResolvedValue(false),
       ensureSufficientHon: jest.fn().mockResolvedValue(undefined),
       deductHon: jest.fn().mockResolvedValue(NORMAL_PERSONAL_ANALYSIS_HON),

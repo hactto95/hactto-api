@@ -119,7 +119,8 @@ export class GeneratePredictionHandler implements ICommandHandler<GeneratePredic
         command.type,
       );
 
-      // 1. Policy & balance pre-check BEFORE executing algorithm
+      // 1. Refund inquiry lock & policy/balance pre-check BEFORE executing algorithm
+      await this.honService.assertNoActiveRefundInquiry(command.userId);
       const decision = await this.premiumAccessPolicy.evaluate(
         command.userId,
         algorithmType,

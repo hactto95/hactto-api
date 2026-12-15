@@ -186,6 +186,7 @@ export class PersonalAnalysisAutoSaveService {
         });
       }
 
+      await this.honService.assertNoActiveRefundInquiry(userId);
       const isSubscriber = await this.honService.isEffectiveSubscriber(userId);
       if (!isSubscriber) {
         await this.honService.ensureSufficientHon(

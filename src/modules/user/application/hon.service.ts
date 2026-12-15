@@ -77,26 +77,68 @@ export class HonService {
     userId: string,
     plan: string,
     billingKey: string,
+    options?: {
+      endsAt?: Date;
+      nextPaymentAt?: Date;
+      creditBalance?: number;
+      freeUntil?: Date | null;
+      convertedPaidHon?: number;
+    },
   ): Promise<void> {
     const currentEvents = await this.paymentRepository.getEvents(paymentId);
     const nextVersion = currentEvents.length + 1;
 
     const now = new Date();
     let startsAt = now;
-    let endsAt = new Date();
-    if (plan === 'MONTHLY') {
-      endsAt.setMonth(now.getMonth() + 1);
-    } else {
-      endsAt.setFullYear(now.getFullYear() + 1);
+    let endsAt = options?.endsAt ? new Date(options.endsAt) : new Date();
+    if (!options?.endsAt) {
+      if (plan === 'MONTHLY') {
+        endsAt.setMonth(now.getMonth() + 1);
+      } else {
+        endsAt.setFullYear(now.getFullYear() + 1);
+      }
     }
+    let nextPaymentAt = options?.nextPaymentAt
+      ? new Date(options.nextPaymentAt)
+      : endsAt;
+    let creditBalance = Math.max(0, options?.creditBalance ?? 0);
+    const freeUntil = options?.freeUntil ?? null;
 
     // Check for existing active/cancelled subscription to extend the period if upgrading MONTHLY -> YEARLY
     const existing = await this.honRepository.getSubscription(userId);
     if (existing && existing.endsAt > now) {
       if (existing.plan === 'MONTHLY' && plan === 'YEARLY') {
         startsAt = existing.startsAt;
-        endsAt = new Date(existing.endsAt);
-        endsAt.setFullYear(endsAt.getFullYear() + 1);
+        const deltaMs = Math.max(0, endsAt.getTime() - now.getTime());
+        endsAt = new Date(existing.endsAt.getTime() + deltaMs);
+        nextPaymentAt = endsAt;
+        creditBalance += Math.max(0, existing.creditBalance ?? 0);
+      }
+    }
+
+    // 유료 HON 할인 전환 차감 처리
+    const convertedPaidHon = Math.max(0, options?.convertedPaidHon ?? 0);
+    if (convertedPaidHon > 0) {
+      const currentHon = await this.honRepository.getHon(userId);
+      const currentFree = currentHon ? currentHon.freeBalance : 0;
+      const currentPaid = currentHon ? currentHon.paidBalance : 0;
+      const actualDeducted = Math.min(currentPaid, convertedPaidHon);
+      if (actualDeducted > 0) {
+        const nextPaid = currentPaid - actualDeducted;
+        await this.honRepository.saveHon({
+          userId,
+          freeBalance: currentFree,
+          paidBalance: nextPaid,
+        });
+        await this.honRepository.saveHonEvent({
+          userId,
+          type: 'SUBSCRIPTION_DISCOUNT_CONVERSION',
+          amount: -actualDeducted,
+          freeAmount: 0,
+          paidAmount: -actualDeducted,
+          balance: currentFree + nextPaid,
+          description: '구독권 결제 유료 HON 할인 전환',
+        });
       }
     }
 
@@ -104,7 +146,15 @@ export class HonService {
       paymentId,
       version: nextVersion,
       eventType: 'SubscriptionStarted',
-      payload: { userId, plan, billingKey, nextPaymentAt: endsAt },
+      payload: {
+        userId,
+        plan,
+        billingKey,
+        nextPaymentAt,
+        creditBalance,
+        freeUntil,
+        convertedPaidHon,
+      },
     });
 
     await this.honRepository.saveSubscription({
@@ -112,9 +162,11 @@ export class HonService {
       plan,
       status: 'ACTIVE',
       billingKey,
-      nextPaymentAt: endsAt,
+      nextPaymentAt,
       startsAt,
       endsAt,
+      creditBalance,
+      freeUntil,
     });
   }
 
@@ -173,8 +225,31 @@ export class HonService {
     );
   }
 
+  /**
+   * 진행 중인 환불 문의(PENDING 또는 PROPOSED)가 있으면 HON 소모 활동을 전면 차단합니다.
+   */
+  async assertNoActiveRefundInquiry(userId: string): Promise<void> {
+    const activeRefund = await prisma.inquiry.findFirst({
+      where: {
+        userId,
+        type: 'REFUND',
+        OR: [{ status: 'PENDING' }, { refundStatus: 'PROPOSED' }],
+      },
+      select: { id: true },
+    });
+
+    if (activeRefund) {
+      throw new BadRequestException({
+        message:
+          '진행 중인 환불 문의가 있어 HON이 소모되는 기능을 이용할 수 없습니다. 환불 완료 또는 환불 문의 취소 후 다시 이용해 주세요.',
+        code: 'ACTIVE_REFUND_INQUIRY',
+      });
+    }
+  }
+
   async ensureSufficientHon(userId: string, amount: number): Promise<void> {
     if (amount <= 0) return;
+    await this.assertNoActiveRefundInquiry(userId);
     if (await this.isEffectiveSubscriber(userId)) return;
     const hon = await this.honRepository.getHon(userId);
     const totalBalance = (hon?.freeBalance || 0) + (hon?.paidBalance || 0);
@@ -196,6 +271,7 @@ export class HonService {
     if (amount <= 0) return 0;
 
     if (!deductPaidFirst) {
+      await this.assertNoActiveRefundInquiry(userId);
       if (await this.isEffectiveSubscriber(userId)) {
         return 0; // 유효한 구독자는 무제한
       }

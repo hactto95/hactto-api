@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ManagerController } from '../../src/modules/manager/presentation/manager.controller';
 import { USER_REPOSITORY_TOKEN } from '../../src/modules/user/domain/ports/user.port';
 import { HonService } from '../../src/modules/user/application/hon.service';
+import { PaymentService } from '../../src/modules/user/application/payment.service';
+import { RefundService } from '../../src/modules/user/application/refund.service';
 import { RedisService } from '../../src/helpers/redis/application/redis.service';
 import { BadWordsService } from '../../src/modules/user/application/bad-words.service';
 import { AppGateway } from '../../src/app.gateway';
@@ -69,6 +71,29 @@ describe('ManagerController', () => {
       providers: [
         { provide: USER_REPOSITORY_TOKEN, useValue: mockUserRepository },
         { provide: HonService, useValue: mockHonService },
+        {
+          provide: PaymentService,
+          useValue: {
+            getPaymentModeConfig: jest.fn(),
+            setPaymentMode: jest.fn(),
+            revokeEventPayments: jest.fn(),
+          },
+        },
+        {
+          provide: RefundService,
+          useValue: {
+            proposeRefund: jest.fn(),
+            confirmRefund: jest.fn(),
+            getAdminRefundPreview: jest.fn().mockResolvedValue({
+              refundable: false,
+              currentFreeHon: 0,
+              currentPaidHon: 0,
+              currentBalance: 0,
+              calculatedRefundAmount: 0,
+              restoredPaidHon: 0,
+            }),
+          },
+        },
         { provide: RedisService, useValue: mockRedisService },
         {
           provide: BadWordsService,

@@ -1,9 +1,22 @@
+import { BadRequestException } from '@nestjs/common';
 import { HonService } from './hon.service';
 import { IHonRepository } from '../domain/ports/hon.port';
 import { IPaymentRepository } from '../domain/ports/payment.port';
 import { PaymentController } from '../presentation/payment.controller';
 import { PaymentService } from './payment.service';
 import { RequestParser } from '../../../common/utils/request-parser';
+import { prisma } from '../../../libs/prisma';
+
+jest.mock('../../../libs/prisma', () => ({
+  prisma: {
+    inquiry: {
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
+    user: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+  },
+}));
 
 describe('HonService & PaymentController', () => {
   let honService: HonService;
@@ -11,6 +24,8 @@ describe('HonService & PaymentController', () => {
   let paymentRepository: jest.Mocked<IPaymentRepository>;
 
   beforeEach(() => {
+    jest.clearAllMocks();
+    (prisma.inquiry.findFirst as jest.Mock).mockResolvedValue(null);
     honRepository = {
       getHon: jest.fn(),
       saveHon: jest.fn(),
@@ -127,6 +142,27 @@ describe('HonService & PaymentController', () => {
         freeBalance: 50,
         paidBalance: 0,
       });
+    });
+
+    it('blocks ensureSufficientHon and deductHon while a refund inquiry is active', async () => {
+      (prisma.inquiry.findFirst as jest.Mock).mockResolvedValue({ id: 99 });
+      honRepository.getSubscription.mockResolvedValue({
+        userId: 'user-1',
+        plan: 'MONTHLY',
+        status: 'ACTIVE',
+        billingKey: 'bk',
+        startsAt: new Date(),
+        endsAt: new Date(Date.now() + 86_400_000),
+        nextPaymentAt: new Date(Date.now() + 86_400_000),
+      });
+
+      await expect(honService.ensureSufficientHon('user-1', 5)).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(
+        honService.deductHon('user-1', 5, '로또 예측 생성'),
+      ).rejects.toThrow(BadRequestException);
+      expect(honRepository.saveHon).not.toHaveBeenCalled();
     });
   });
 
