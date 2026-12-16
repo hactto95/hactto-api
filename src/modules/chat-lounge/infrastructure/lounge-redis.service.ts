@@ -1,0 +1,210 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { RedisService } from '../../../helpers/redis/application/redis.service';
+
+export interface RateLimitResult {
+  allowed: boolean;
+  retryAfterSec: number;
+}
+
+@Injectable()
+export class LoungeRedisService {
+  private readonly logger = new Logger(LoungeRedisService.name);
+
+  private static readonly ROOM_ONLINE_PREFIX = 'lounge:room:';
+  private static readonly ROOM_ONLINE_SUFFIX = ':online';
+  private static readonly RATE_LIMIT_PREFIX = 'lounge:rate:';
+  private static readonly CRON_LOCK_PREFIX = 'lounge:cron:lock:';
+  private static readonly BANNED_KEYWORDS_KEY = 'lounge:banned-keywords';
+  private static readonly RATE_LIMIT_COOLDOWN_SEC = 10;
+
+  constructor(private readonly redisService: RedisService) {}
+
+  private roomOnlineKey(roomId: string): string {
+    return `${LoungeRedisService.ROOM_ONLINE_PREFIX}${roomId}${LoungeRedisService.ROOM_ONLINE_SUFFIX}`;
+  }
+
+  async addRoomMember(roomId: string, socketId: string): Promise<number> {
+    try {
+      const client = this.redisService.getClient();
+      const key = this.roomOnlineKey(roomId);
+      await client.sadd(key, socketId);
+      return await client.scard(key);
+    } catch (error) {
+      this.logger.warn(
+        `Redis addRoomMember failed for room=${roomId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 0;
+    }
+  }
+
+  async removeRoomMember(roomId: string, socketId: string): Promise<number> {
+    try {
+      const client = this.redisService.getClient();
+      const key = this.roomOnlineKey(roomId);
+      await client.srem(key, socketId);
+      return await client.scard(key);
+    } catch (error) {
+      this.logger.warn(
+        `Redis removeRoomMember failed for room=${roomId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 0;
+    }
+  }
+
+  async getRoomOnlineCount(roomId: string): Promise<number> {
+    try {
+      const client = this.redisService.getClient();
+      return await client.scard(this.roomOnlineKey(roomId));
+    } catch (error) {
+      this.logger.warn(
+        `Redis getRoomOnlineCount failed for room=${roomId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 0;
+    }
+  }
+
+  async getAllOnlineCounts(roomIds: string[]): Promise<Record<string, number>> {
+    if (roomIds.length === 0) {
+      return {};
+    }
+
+    const fallback: Record<string, number> = {};
+    for (const roomId of roomIds) {
+      fallback[roomId] = 0;
+    }
+
+    try {
+      const client = this.redisService.getClient();
+      const pipeline = client.pipeline();
+      for (const roomId of roomIds) {
+        pipeline.scard(this.roomOnlineKey(roomId));
+      }
+      const results = await pipeline.exec();
+      if (!results) {
+        return fallback;
+      }
+
+      const counts: Record<string, number> = {};
+      roomIds.forEach((roomId, index) => {
+        const entry = results[index];
+        const value = entry && !entry[0] ? Number(entry[1]) : 0;
+        counts[roomId] = Number.isFinite(value) ? value : 0;
+      });
+      return counts;
+    } catch (error) {
+      this.logger.warn(
+        `Redis getAllOnlineCounts failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return fallback;
+    }
+  }
+
+  async checkRateLimit(
+    userId: string,
+    maxPerWindow = 5,
+    windowSec = 5,
+  ): Promise<RateLimitResult> {
+    try {
+      const client = this.redisService.getClient();
+      const key = `${LoungeRedisService.RATE_LIMIT_PREFIX}${userId}`;
+      const count = await client.incr(key);
+
+      if (count === 1) {
+        await client.expire(key, windowSec);
+      }
+
+      if (count > maxPerWindow) {
+        if (count === maxPerWindow + 1) {
+          await client.expire(key, LoungeRedisService.RATE_LIMIT_COOLDOWN_SEC);
+        }
+        const ttl = await client.ttl(key);
+        return {
+          allowed: false,
+          retryAfterSec:
+            ttl > 0 ? ttl : LoungeRedisService.RATE_LIMIT_COOLDOWN_SEC,
+        };
+      }
+
+      return { allowed: true, retryAfterSec: 0 };
+    } catch (error) {
+      this.logger.warn(
+        `Redis checkRateLimit failed for user=${userId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { allowed: true, retryAfterSec: 0 };
+    }
+  }
+
+  async acquireCronLock(
+    jobName: string,
+    key: string,
+    ttlMs = 60_000,
+  ): Promise<boolean> {
+    try {
+      const client = this.redisService.getClient();
+      const lockKey = `${LoungeRedisService.CRON_LOCK_PREFIX}${jobName}:${key}`;
+      const result = await client.set(
+        lockKey,
+        String(Date.now()),
+        'PX',
+        ttlMs,
+        'NX',
+      );
+      return result === 'OK';
+    } catch (error) {
+      this.logger.warn(
+        `Redis acquireCronLock failed for ${jobName}:${key}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+
+  async getBannedKeywordsCache(): Promise<string[] | null> {
+    try {
+      const client = this.redisService.getClient();
+      const raw = await client.get(LoungeRedisService.BANNED_KEYWORDS_KEY);
+      if (!raw) {
+        return null;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return null;
+      }
+      return parsed.filter((item): item is string => typeof item === 'string');
+    } catch (error) {
+      this.logger.warn(
+        `Redis getBannedKeywordsCache failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  async setBannedKeywordsCache(
+    keywords: string[],
+    ttlSec = 300,
+  ): Promise<void> {
+    try {
+      const client = this.redisService.getClient();
+      await client.set(
+        LoungeRedisService.BANNED_KEYWORDS_KEY,
+        JSON.stringify(keywords),
+        'EX',
+        ttlSec,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Redis setBannedKeywordsCache failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async deleteBannedKeywordsCache(): Promise<void> {
+    try {
+      const client = this.redisService.getClient();
+      await client.del(LoungeRedisService.BANNED_KEYWORDS_KEY);
+    } catch (error) {
+      this.logger.warn(
+        `Redis deleteBannedKeywordsCache failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+}
