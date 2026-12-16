@@ -1,0 +1,165 @@
+enum ChatSenderType {
+  USER
+  AI_MODERATOR
+  SYSTEM
+}
+
+enum ChatMessageType {
+  TEXT
+  LOTTO_SHARE
+  AI_DAILY_SUMMARY
+}
+
+enum ChatSummaryScope {
+  ROOM_DAILY
+  GLOBAL_PRE_DRAW
+}
+
+enum ChatReportReason {
+  SPAM
+  ABUSE
+  ILLEGAL_TIPSTER
+  PRIVACY
+  OTHER
+}
+
+enum ChatReportStatus {
+  PENDING
+  RESOLVED
+  DISMISSED
+}
+
+enum ChatSanctionType {
+  MUTE
+  BAN
+}
+
+model ChatRoom {
+  id          String            @id @default(cuid())
+  slug        String            @unique @db.VarChar(60)
+  title       String            @db.VarChar(80)
+  description String            @db.VarChar(255)
+  topicTag    String            @map("topic_tag") @db.VarChar(40)
+  isActive    Boolean           @default(true) @map("is_active")
+  sortOrder   Int               @default(0) @map("sort_order")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  messages    ChatMessage[]
+  summaries   ChatAiSummary[]
+  archives    ChatRoomArchive[]
+  reports     ChatReport[]
+
+  @@map("chat_room")
+}
+
+model ChatMessage {
+  id          String          @id @default(cuid())
+  roomId      String          @map("room_id")
+  userId      String?         @map("user_id") @db.VarChar(8)
+  senderType  ChatSenderType  @default(USER) @map("sender_type")
+  messageType ChatMessageType @default(TEXT) @map("message_type")
+  content     String          @db.Text
+  metadata    Json?
+  round       Int?
+  isBlinded   Boolean         @default(false) @map("is_blinded")
+  deletedAt   DateTime?       @map("deleted_at")
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  room        ChatRoom        @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, createdAt])
+  @@index([createdAt])
+  @@index([userId])
+  @@map("chat_message")
+}
+
+model ChatAiSummary {
+  id                 String           @id @default(cuid())
+  scope              ChatSummaryScope
+  roomId             String?          @map("room_id")
+  round              Int
+  summaryDate        String           @map("summary_date") @db.VarChar(10)
+  title              String           @db.VarChar(150)
+  content            Json
+  mentionedNumbers   Json             @map("mentioned_numbers")
+  sourceMessageCount Int              @default(0) @map("source_message_count")
+  modelName          String           @map("model_name") @db.VarChar(80)
+  promptTokens       Int              @default(0) @map("prompt_tokens")
+  completionTokens   Int              @default(0) @map("completion_tokens")
+  isPublished        Boolean          @default(true) @map("is_published")
+  createdAt          DateTime         @default(now()) @map("created_at")
+
+  room               ChatRoom?        @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  @@index([scope, round])
+  @@index([roomId, summaryDate])
+  @@map("chat_ai_summary")
+}
+
+model ChatRoomArchive {
+  id                 String    @id @default(cuid())
+  roomId             String?   @map("room_id")
+  roomTitle          String    @map("room_title") @db.VarChar(80)
+  topicTag           String    @map("topic_tag") @db.VarChar(40)
+  round              Int?
+  messageCount       Int       @default(0) @map("message_count")
+  compressedMessages Bytes     @map("compressed_messages") @db.MediumBlob
+  summariesJson      Json      @map("summaries_json")
+  byteSize           Int       @default(0) @map("byte_size")
+  createdBy          String?   @map("created_by") @db.VarChar(60)
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  room               ChatRoom? @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@map("chat_room_archive")
+}
+
+model ChatReport {
+  id              String           @id @default(cuid())
+  messageId       String?          @map("message_id")
+  roomId          String           @map("room_id")
+  reporterId      String           @map("reporter_id") @db.VarChar(8)
+  reportedUserId  String?          @map("reported_user_id") @db.VarChar(8)
+  reason          ChatReportReason
+  detail          String?          @db.VarChar(500)
+  contextSnapshot Json             @map("context_snapshot")
+  status          ChatReportStatus @default(PENDING)
+  resolvedBy      String?          @map("resolved_by") @db.VarChar(60)
+  resolvedAt      DateTime?        @map("resolved_at")
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  room            ChatRoom         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("chat_report")
+}
+
+model ChatUserSanction {
+  id        String           @id @default(cuid())
+  userId    String           @map("user_id") @db.VarChar(8)
+  type      ChatSanctionType
+  reason    String           @db.VarChar(255)
+  expiresAt DateTime?        @map("expires_at")
+  createdBy String?          @map("created_by") @db.VarChar(60)
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  @@index([userId, expiresAt])
+  @@map("chat_user_sanction")
+}
+
+model ChatLoungeConfig {
+  id                   Int      @id @default(1)
+  geminiModel          String   @default("gemini-3.5-flash-lite") @map("gemini_model") @db.VarChar(80)
+  thinkingLevel        String   @default("low") @map("thinking_level") @db.VarChar(20)
+  dailySummaryCron     String   @default("0 0 23 * * *") @map("daily_summary_cron") @db.VarChar(40)
+  weeklyBriefingCron   String   @default("0 0 18 * * 6") @map("weekly_briefing_cron") @db.VarChar(40)
+  minSummaryMessages   Int      @default(5) @map("min_summary_messages")
+  messageRetentionDays Int      @default(14) @map("message_retention_days")
+  bannedKeywordsJson   Json     @map("banned_keywords_json")
+  systemPromptOverride String?  @map("system_prompt_override") @db.Text
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@map("chat_lounge_config")
+}
