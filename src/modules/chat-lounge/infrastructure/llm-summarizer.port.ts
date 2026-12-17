@@ -28,8 +28,10 @@ export interface SummarizeInput {
   scope: 'ROOM_DAILY' | 'GLOBAL_PRE_DRAW';
   round: number;
   summaryDate: string;
+  roomSlug?: string;
   roomTitle?: string;
   topicTag?: string;
+  roomDescription?: string;
   messages?: SummarizeMessageInput[];
   dailySummaries?: DailySummaryReference[];
   topMentionedNumbers: MentionedNumberSummaryItem[];
@@ -39,6 +41,8 @@ export interface SummarizeInput {
 }
 
 export interface SummarizeOutput {
+  hasRelevantDiscussion: boolean;
+  relevanceReason?: string;
   title: string;
   content: StructuredAiSummaryContent;
   modelName: string;

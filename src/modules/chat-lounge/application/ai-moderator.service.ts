@@ -1,5 +1,9 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
+import {
+  ChatLoungeSummaryFailedRoom,
+  SlackNotifierService,
+} from '../../../common/services/slack-notifier.service';
 import { prisma } from '../../../libs/prisma';
 import {
   DailySummaryReference,
@@ -51,6 +55,7 @@ export interface DailyRoomSummariesRunResult {
   processedRooms: number;
   skippedRooms: number;
   summaryIds: string[];
+  failedRooms: ChatLoungeSummaryFailedRoom[];
 }
 
 const SAFETY_PROHIBITED_PATTERNS: ReadonlyArray<{
@@ -85,6 +90,8 @@ export class AiModeratorService {
     @Optional()
     @Inject(AI_MODERATOR_THROTTLE_MS)
     throttleMs?: number,
+    @Optional()
+    private readonly slackNotifier?: SlackNotifierService,
   ) {
     this.throttleMs = throttleMs ?? 3500;
   }
@@ -139,6 +146,7 @@ export class AiModeratorService {
           processedRooms: 0,
           skippedRooms: 0,
           summaryIds: [],
+          failedRooms: [],
         };
       }
     }
@@ -158,6 +166,7 @@ export class AiModeratorService {
     let processedRooms = 0;
     let skippedRooms = 0;
     const summaryIds: string[] = [];
+    const failedRooms: ChatLoungeSummaryFailedRoom[] = [];
 
     for (let i = 0; i < rooms.length; i++) {
       const room = rooms[i];
@@ -196,79 +205,118 @@ export class AiModeratorService {
         5,
       );
 
-      const summaryOutput = await this.summarizer.summarize({
-        scope: 'ROOM_DAILY',
-        round,
-        summaryDate,
-        roomTitle: room.title,
-        topicTag: room.topicTag,
-        messages: messages.map((m) => ({
-          content: m.content,
-          createdAt: m.createdAt.toISOString(),
-        })),
-        topMentionedNumbers: mentionedNumbers,
-        modelOverride: config.geminiModel,
-        thinkingLevel: config.thinkingLevel,
-        systemPromptOverride: config.systemPromptOverride,
-      });
-
-      const safety = this.validateSummarySafety(
-        summaryOutput.title,
-        summaryOutput.content,
-      );
-
-      const savedSummary = await prisma.chatAiSummary.create({
-        data: {
+      try {
+        const summaryOutput = await this.summarizer.summarize({
           scope: 'ROOM_DAILY',
-          roomId: room.id,
           round,
           summaryDate,
-          title: summaryOutput.title,
-          content: summaryOutput.content as unknown as Prisma.InputJsonValue,
-          mentionedNumbers:
-            mentionedNumbers as unknown as Prisma.InputJsonValue,
-          sourceMessageCount: messages.length,
-          modelName: summaryOutput.modelName,
-          promptTokens: summaryOutput.promptTokens,
-          completionTokens: summaryOutput.completionTokens,
-          isPublished: safety.safe,
-        },
-      });
+          roomSlug: room.slug,
+          roomTitle: room.title,
+          topicTag: room.topicTag,
+          roomDescription: room.description,
+          messages: messages.map((m) => ({
+            content: m.content,
+            createdAt: m.createdAt.toISOString(),
+          })),
+          topMentionedNumbers: mentionedNumbers,
+          modelOverride: config.geminiModel,
+          thinkingLevel: config.thinkingLevel,
+          systemPromptOverride: config.systemPromptOverride,
+        });
 
-      summaryIds.push(savedSummary.id);
-      processedRooms += 1;
+        if (
+          !summaryOutput.hasRelevantDiscussion ||
+          summaryOutput.content.keyPoints.length === 0
+        ) {
+          skippedRooms += 1;
+          this.logger.log(
+            `Skipping room ${room.id} (${room.title}) for ${summaryDate}: no topic-relevant discussion (${summaryOutput.relevanceReason ?? 'gate=false'})`,
+          );
+          if (i < rooms.length - 1 && this.throttleMs > 0) {
+            await this.sleep(this.throttleMs);
+          }
+          continue;
+        }
 
-      if (safety.safe) {
-        const aiMessage = await prisma.chatMessage.create({
+        const safety = this.validateSummarySafety(
+          summaryOutput.title,
+          summaryOutput.content,
+        );
+
+        const savedSummary = await prisma.chatAiSummary.create({
           data: {
+            scope: 'ROOM_DAILY',
             roomId: room.id,
-            userId: null,
-            senderType: 'AI_MODERATOR',
-            messageType: 'AI_DAILY_SUMMARY',
-            content: summaryOutput.content.headline,
-            metadata: {
-              summaryId: savedSummary.id,
-              title: summaryOutput.title,
-              content: summaryOutput.content,
-              mentionedNumbers,
-            } as unknown as Prisma.InputJsonValue,
             round,
+            summaryDate,
+            title: summaryOutput.title,
+            content: summaryOutput.content as unknown as Prisma.InputJsonValue,
+            mentionedNumbers:
+              mentionedNumbers as unknown as Prisma.InputJsonValue,
+            sourceMessageCount: messages.length,
+            modelName: summaryOutput.modelName,
+            promptTokens: summaryOutput.promptTokens,
+            completionTokens: summaryOutput.completionTokens,
+            isPublished: safety.safe,
           },
         });
 
-        this.loungeGateway.emitAiSummary(room.id, {
-          summary: savedSummary,
-          message: aiMessage,
-        });
-      } else {
-        this.logger.warn(
-          `Daily summary ${savedSummary.id} for room ${room.id} held for review: ${safety.reason}`,
+        summaryIds.push(savedSummary.id);
+        processedRooms += 1;
+
+        if (safety.safe) {
+          const aiMessage = await prisma.chatMessage.create({
+            data: {
+              roomId: room.id,
+              userId: null,
+              senderType: 'AI_MODERATOR',
+              messageType: 'AI_DAILY_SUMMARY',
+              content: summaryOutput.content.headline,
+              metadata: {
+                summaryId: savedSummary.id,
+                title: summaryOutput.title,
+                content: summaryOutput.content,
+                mentionedNumbers,
+              } as unknown as Prisma.InputJsonValue,
+              round,
+            },
+          });
+
+          this.loungeGateway.emitAiSummary(room.id, {
+            summary: savedSummary,
+            message: aiMessage,
+          });
+        } else {
+          this.logger.warn(
+            `Daily summary ${savedSummary.id} for room ${room.id} held for review: ${safety.reason}`,
+          );
+        }
+      } catch (error) {
+        const errMsg = error instanceof Error ? error.message : String(error);
+        this.logger.error(
+          `Daily AI summary failed for room ${room.id} (${room.title}): ${errMsg}`,
         );
+        failedRooms.push({
+          roomId: room.id,
+          roomTitle: room.title,
+          roomSlug: room.slug ?? '',
+          error: errMsg.slice(0, 240),
+        });
       }
 
       if (i < rooms.length - 1 && this.throttleMs > 0) {
         await this.sleep(this.throttleMs);
       }
+    }
+
+    if (failedRooms.length > 0) {
+      await this.slackNotifier?.notifyChatLoungeSummaryFailed({
+        scope: 'ROOM_DAILY',
+        round,
+        summaryDate,
+        modelName: config.geminiModel,
+        failedRooms,
+      });
     }
 
     return {
@@ -278,6 +326,7 @@ export class AiModeratorService {
       processedRooms,
       skippedRooms,
       summaryIds,
+      failedRooms,
     };
   }
 
@@ -309,7 +358,6 @@ export class AiModeratorService {
     const roomTitleById = new Map(activeRooms.map((r) => [r.id, r.title]));
 
     const sinceLastSaturday = this.getSinceLastSaturday(now);
-    const { windowStart: todayStart } = this.getKstDayWindow(summaryDate);
 
     const dailySummariesRaw = await prisma.chatAiSummary.findMany({
       where: {
@@ -322,6 +370,13 @@ export class AiModeratorService {
       orderBy: { createdAt: 'asc' },
     });
 
+    if (dailySummariesRaw.length === 0) {
+      this.logger.log(
+        `Skipping weekly global briefing for round ${round}: no published ROOM_DAILY summaries found`,
+      );
+      return null;
+    }
+
     const dailySummaries: DailySummaryReference[] = dailySummariesRaw.map(
       (s) => ({
         roomTitle: (s.roomId && roomTitleById.get(s.roomId)) || '채팅 라운지',
@@ -331,51 +386,80 @@ export class AiModeratorService {
       }),
     );
 
-    const weeklyMessages = await prisma.chatMessage.findMany({
-      where: {
-        roomId: { in: activeRoomIds },
-        senderType: 'USER',
-        isBlinded: false,
-        deletedAt: null,
-        createdAt: { gte: sinceLastSaturday },
-      },
-      orderBy: { createdAt: 'asc' },
-      select: {
-        userId: true,
-        content: true,
-        messageType: true,
-        metadata: true,
-        createdAt: true,
-      },
-    });
-
-    const saturdayMessages = weeklyMessages.filter(
-      (m) => m.createdAt >= todayStart,
+    const summarizedRoomIds = Array.from(
+      new Set(
+        dailySummariesRaw
+          .map((s) => s.roomId)
+          .filter(
+            (id): id is string => typeof id === 'string' && id.length > 0,
+          ),
+      ),
     );
+
+    const weeklyMessages =
+      summarizedRoomIds.length > 0
+        ? await prisma.chatMessage.findMany({
+            where: {
+              roomId: { in: summarizedRoomIds },
+              senderType: 'USER',
+              isBlinded: false,
+              deletedAt: null,
+              createdAt: { gte: sinceLastSaturday },
+            },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              userId: true,
+              content: true,
+              messageType: true,
+              metadata: true,
+              createdAt: true,
+            },
+          })
+        : [];
 
     const mentionedNumbers = this.numberAggregator.aggregateTopNumbers(
       weeklyMessages,
       5,
     );
 
-    const summaryOutput = await this.summarizer.summarize({
-      scope: 'GLOBAL_PRE_DRAW',
-      round,
-      summaryDate,
-      dailySummaries,
-      messages: saturdayMessages.map((m) => ({
-        content: m.content,
-        createdAt: m.createdAt.toISOString(),
-      })),
-      topMentionedNumbers: mentionedNumbers,
-      modelOverride: config.geminiModel,
-      thinkingLevel: config.thinkingLevel,
-      systemPromptOverride: config.systemPromptOverride,
-    });
+    let summaryOutput;
+    try {
+      summaryOutput = await this.summarizer.summarize({
+        scope: 'GLOBAL_PRE_DRAW',
+        round,
+        summaryDate,
+        dailySummaries,
+        messages: [],
+        topMentionedNumbers: mentionedNumbers,
+        modelOverride: config.geminiModel,
+        thinkingLevel: config.thinkingLevel,
+        systemPromptOverride: config.systemPromptOverride,
+      });
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Weekly global briefing failed for round ${round}: ${errMsg}`,
+      );
+      await this.slackNotifier?.notifyChatLoungeSummaryFailed({
+        scope: 'GLOBAL_PRE_DRAW',
+        round,
+        summaryDate,
+        modelName: config.geminiModel,
+        errorMessage: errMsg.slice(0, 240),
+      });
+      throw error;
+    }
 
     const safety = this.validateSummarySafety(
       summaryOutput.title,
       summaryOutput.content,
+    );
+
+    const totalDailySourceMessages = dailySummariesRaw.reduce(
+      (sum, s) =>
+        sum +
+        (typeof s.sourceMessageCount === 'number' ? s.sourceMessageCount : 0),
+      0,
     );
 
     const saved = await prisma.chatAiSummary.create({
@@ -387,7 +471,7 @@ export class AiModeratorService {
         title: summaryOutput.title,
         content: summaryOutput.content as unknown as Prisma.InputJsonValue,
         mentionedNumbers: mentionedNumbers as unknown as Prisma.InputJsonValue,
-        sourceMessageCount: weeklyMessages.length,
+        sourceMessageCount: totalDailySourceMessages || weeklyMessages.length,
         modelName: summaryOutput.modelName,
         promptTokens: summaryOutput.promptTokens,
         completionTokens: summaryOutput.completionTokens,

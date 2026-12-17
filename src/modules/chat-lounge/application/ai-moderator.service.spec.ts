@@ -1,3 +1,4 @@
+import { SlackNotifierService } from '../../../common/services/slack-notifier.service';
 import { prisma } from '../../../libs/prisma';
 import {
   ILlmSummarizerPort,
@@ -41,8 +42,13 @@ describe('AiModeratorService', () => {
   let loungeGateway: jest.Mocked<
     Pick<LoungeGateway, 'emitAiSummary' | 'emitGlobalBriefing'>
   >;
+  let slackNotifier: jest.Mocked<
+    Pick<SlackNotifierService, 'notifyChatLoungeSummaryFailed'>
+  >;
 
   const safeSummaryOutput: SummarizeOutput = {
+    hasRelevantDiscussion: true,
+    relevanceReason: '이월수 및 번호 분석 의견이 확인됨',
     title: '[2026-12-16] 자유 라운지 오늘의 요약',
     content: {
       headline: '오늘 라운지에서는 #7과 #14 번호 논의가 활발했습니다.',
@@ -69,6 +75,9 @@ describe('AiModeratorService', () => {
       emitAiSummary: jest.fn(),
       emitGlobalBriefing: jest.fn(),
     };
+    slackNotifier = {
+      notifyChatLoungeSummaryFailed: jest.fn().mockResolvedValue(true),
+    };
 
     (prisma.winningNumber.findFirst as jest.Mock).mockResolvedValue({
       episode: 1200,
@@ -87,6 +96,7 @@ describe('AiModeratorService', () => {
       loungeRedis as unknown as LoungeRedisService,
       loungeGateway as unknown as LoungeGateway,
       0,
+      slackNotifier as unknown as SlackNotifierService,
     );
   });
 
@@ -256,6 +266,133 @@ describe('AiModeratorService', () => {
       expect(loungeGateway.emitAiSummary).toHaveBeenCalledTimes(2);
       expect(prisma.chatMessage.create).toHaveBeenCalledTimes(2);
     });
+
+    it('skips saving and broadcasting when summarizer reports hasRelevantDiscussion=false', async () => {
+      (prisma.chatRoom.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'room-offtopic',
+          slug: 'carryover',
+          title: '이월수·이웃수 토론방',
+          topicTag: '이월수',
+          description: '직전 당첨번호 이월·이웃수 토론',
+        },
+      ]);
+      (prisma.chatMessage.findMany as jest.Mock).mockResolvedValue([
+        {
+          userId: 'u1',
+          content: '안녕하세요 ㅋㅋ',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-16T05:00:00Z'),
+        },
+        {
+          userId: 'u2',
+          content: '테스트 중입니다',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-16T05:01:00Z'),
+        },
+        {
+          userId: 'u3',
+          content: '오늘 날씨 좋네요',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-16T05:02:00Z'),
+        },
+      ]);
+      summarizer.summarize.mockResolvedValue({
+        ...safeSummaryOutput,
+        hasRelevantDiscussion: false,
+        relevanceReason: '인사와 테스트 문구뿐이며 이월수 관련 토론이 없음',
+        content: {
+          ...safeSummaryOutput.content,
+          keyPoints: [],
+        },
+      });
+
+      const result = await service.runDailyRoomSummaries('2026-12-16');
+
+      expect(result.processedRooms).toBe(0);
+      expect(result.skippedRooms).toBe(1);
+      expect(result.summaryIds).toEqual([]);
+      expect(prisma.chatAiSummary.create).not.toHaveBeenCalled();
+      expect(prisma.chatMessage.create).not.toHaveBeenCalled();
+      expect(loungeGateway.emitAiSummary).not.toHaveBeenCalled();
+    });
+
+    it('continues remaining rooms and sends Slack alert when one room fails', async () => {
+      (prisma.chatRoom.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'room-fail',
+          slug: 'carryover',
+          title: '이월수·이웃수 토론방',
+          topicTag: '이월수',
+          description: '이월수',
+        },
+        {
+          id: 'room-ok',
+          slug: 'hot-cold',
+          title: '열번호·냉번호 분석방',
+          topicTag: '열번호/냉번호',
+          description: '열냉번호',
+        },
+      ]);
+      (prisma.chatMessage.findMany as jest.Mock).mockResolvedValue([
+        {
+          userId: 'u1',
+          content: '#7 이월수',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-16T05:00:00Z'),
+        },
+        {
+          userId: 'u2',
+          content: '#33 이월수',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-16T05:01:00Z'),
+        },
+        {
+          userId: 'u3',
+          content: '#14 열번호',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-16T05:02:00Z'),
+        },
+      ]);
+      summarizer.summarize
+        .mockRejectedValueOnce(new Error('HTTP 503 UNAVAILABLE'))
+        .mockResolvedValueOnce(safeSummaryOutput);
+      (prisma.chatAiSummary.create as jest.Mock).mockResolvedValue({
+        id: 'sum-ok',
+      });
+      (prisma.chatMessage.create as jest.Mock).mockResolvedValue({
+        id: 'ai-msg-ok',
+      });
+
+      const result = await service.runDailyRoomSummaries('2026-12-16');
+
+      expect(result.processedRooms).toBe(1);
+      expect(result.failedRooms).toEqual([
+        {
+          roomId: 'room-fail',
+          roomTitle: '이월수·이웃수 토론방',
+          roomSlug: 'carryover',
+          error: 'HTTP 503 UNAVAILABLE',
+        },
+      ]);
+      expect(slackNotifier.notifyChatLoungeSummaryFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scope: 'ROOM_DAILY',
+          failedRooms: [
+            expect.objectContaining({
+              roomId: 'room-fail',
+              roomTitle: '이월수·이웃수 토론방',
+            }),
+          ],
+        }),
+      );
+    });
   });
 
   describe('runWeeklyGlobalBriefing', () => {
@@ -296,11 +433,31 @@ describe('AiModeratorService', () => {
       );
     });
 
-    it('auto-publishes and broadcasts when summary passes safety check', async () => {
+    it('auto-publishes and broadcasts when summary passes safety check, passing only dailySummaries and no raw messages', async () => {
       const saved = await service.runWeeklyGlobalBriefing(1201);
 
       expect(saved?.isPublished).toBe(true);
       expect(loungeGateway.emitGlobalBriefing).toHaveBeenCalledTimes(1);
+      expect(summarizer.summarize).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scope: 'GLOBAL_PRE_DRAW',
+          messages: [],
+          dailySummaries: expect.arrayContaining([
+            expect.objectContaining({ roomTitle: '자유 라운지' }),
+          ]),
+        }),
+      );
+    });
+
+    it('skips weekly global briefing and returns null when 0 daily summaries exist for the round', async () => {
+      (prisma.chatAiSummary.findMany as jest.Mock).mockResolvedValue([]);
+
+      const saved = await service.runWeeklyGlobalBriefing(1201);
+
+      expect(saved).toBeNull();
+      expect(summarizer.summarize).not.toHaveBeenCalled();
+      expect(prisma.chatAiSummary.create).not.toHaveBeenCalled();
+      expect(loungeGateway.emitGlobalBriefing).not.toHaveBeenCalled();
     });
 
     it('holds briefing with isPublished=false and skips broadcast when unsafe phrase is detected', async () => {
