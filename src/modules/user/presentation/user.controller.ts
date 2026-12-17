@@ -195,8 +195,29 @@ export class UserController {
       throw new BadRequestException('방문자 ID가 존재하지 않습니다.');
     }
 
-    // Check duplicate pending inquiry of the same type (BLOCK or REFUND)
-    if (body.type === InquiryType.BLOCK || body.type === InquiryType.REFUND) {
+    if (body.type === InquiryType.CHAT_SANCTION) {
+      const now = new Date();
+      const activeSanction = await prisma.chatUserSanction.findFirst({
+        where: {
+          userId,
+          type: { in: ['MUTE', 'BAN'] },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: { id: true },
+      });
+      if (!activeSanction) {
+        throw new BadRequestException(
+          '현재 적용 중인 채팅 제재 내역이 없습니다.',
+        );
+      }
+    }
+
+    // Check duplicate pending inquiry of the same type (BLOCK, REFUND, or CHAT_SANCTION)
+    if (
+      body.type === InquiryType.BLOCK ||
+      body.type === InquiryType.REFUND ||
+      body.type === InquiryType.CHAT_SANCTION
+    ) {
       const existing = await prisma.inquiry.findFirst({
         where: {
           userId,

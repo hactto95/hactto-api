@@ -8,6 +8,7 @@ import { MailModule } from './mail/mail.module';
 
 import { PolicyModule } from './policy/policy.module';
 import { YoutubeShortsModule } from './youtube-shorts/youtube-shorts.module';
+import { ChatLoungeModule } from './chat-lounge/chat-lounge.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { YoutubeShortsModule } from './youtube-shorts/youtube-shorts.module';
     MailModule,
     PolicyModule,
     YoutubeShortsModule,
+    ChatLoungeModule,
   ],
   providers: [],
   exports: [
@@ -28,6 +30,7 @@ import { YoutubeShortsModule } from './youtube-shorts/youtube-shorts.module';
     ManagerModule,
     PolicyModule,
     YoutubeShortsModule,
+    ChatLoungeModule,
   ],
 })
 export class RootModule {}
