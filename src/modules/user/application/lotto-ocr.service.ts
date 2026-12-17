@@ -10,9 +10,108 @@ import sharp, { OverlayOptions } from 'sharp';
 import jsQR from 'jsqr';
 import { prisma } from '../../../libs/prisma';
 
+export interface WinningLineInfo {
+  numbers: number[];
+  rank: number;
+  matchedNumbers: number[];
+  bonusMatched: boolean;
+}
+
+interface NormalizedBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 @Injectable()
 export class LottoOcrService {
   private textractClient: TextractClient;
+
+  static getPrivateOriginalPath(filename: string): string {
+    return path.join(
+      __dirname,
+      '..',
+      '..',
+      '..',
+      '..',
+      'private-originals',
+      path.basename(filename),
+    );
+  }
+
+  static parseQrGamesFromIdentifier(
+    lottoIdentifier?: string | null,
+  ): { episode: number; games: number[][] } | null {
+    if (!lottoIdentifier || lottoIdentifier.startsWith('online:')) {
+      return null;
+    }
+    const urlMatch = lottoIdentifier.match(/v=(\d+)(.*)/);
+    if (!urlMatch) return null;
+
+    const episode = parseInt(urlMatch[1], 10);
+    if (!Number.isFinite(episode) || episode <= 0) return null;
+
+    const numbersStr = urlMatch[2];
+    const rows = numbersStr.match(/[mq](\d{12})/g) || [];
+    const games: number[][] = [];
+
+    for (const row of rows.slice(0, 5)) {
+      const digits = row.slice(1);
+      const nums = [
+        parseInt(digits.slice(0, 2), 10),
+        parseInt(digits.slice(2, 4), 10),
+        parseInt(digits.slice(4, 6), 10),
+        parseInt(digits.slice(6, 8), 10),
+        parseInt(digits.slice(8, 10), 10),
+        parseInt(digits.slice(10, 12), 10),
+      ];
+      const uniqueValid = Array.from(
+        new Set(nums.filter((n) => Number.isInteger(n) && n >= 1 && n <= 45)),
+      ).sort((a, b) => a - b);
+
+      if (uniqueValid.length === 6) {
+        games.push(uniqueValid);
+      }
+    }
+
+    if (games.length === 0) return null;
+    return { episode, games };
+  }
+
+  static computeWinningLines(
+    games: number[][],
+    winningNumbers: number[],
+    bonusNumber: number,
+  ): WinningLineInfo[] {
+    const winningSet = new Set(winningNumbers);
+    const results: WinningLineInfo[] = [];
+
+    for (const game of games) {
+      const matchedNumbers = game.filter((n) => winningSet.has(n));
+      const bonusMatched = game.includes(bonusNumber);
+      const matchCount = matchedNumbers.length;
+
+      let rank = 6;
+      if (matchCount === 6) rank = 1;
+      else if (matchCount === 5 && bonusMatched) rank = 2;
+      else if (matchCount === 5) rank = 3;
+      else if (matchCount === 4) rank = 4;
+      else if (matchCount === 3) rank = 5;
+
+      if (rank <= 5) {
+        results.push({
+          numbers: [...game].sort((a, b) => a - b),
+          rank,
+          matchedNumbers: [...matchedNumbers].sort((a, b) => a - b),
+          bonusMatched,
+        });
+      }
+    }
+
+    return results.sort((a, b) => a.rank - b.rank);
+  }
+
   constructor() {
     const config = {
       region: process.env.AWS_REGION || 'ap-northeast-2',
@@ -148,6 +247,18 @@ export class LottoOcrService {
       const rawBuffer = await fs.promises.readFile(filePath);
       // EXIF 방향 정보에 맞게 이미지를 회전시킨 후 EXIF를 제거한 순수 버퍼로 변환 (회전 버그 방지)
       buffer = await sharp(rawBuffer).rotate().toBuffer();
+
+      // 정적 서빙 경로 외부(private-originals/)에 원본 격리 보관 (게시글 삭제 시 동기 삭제)
+      try {
+        const privatePath = LottoOcrService.getPrivateOriginalPath(filename);
+        await fs.promises.mkdir(path.dirname(privatePath), { recursive: true });
+        await fs.promises.writeFile(privatePath, buffer);
+      } catch (archiveErr) {
+        console.warn(
+          '[LottoOcrService] Failed to archive private original:',
+          (archiveErr as Error)?.message || archiveErr,
+        );
+      }
     } catch (e) {
       console.error(e);
       throw new BadRequestException('이미지를 로컬에서 가져올 수 없습니다.');
@@ -156,8 +267,6 @@ export class LottoOcrService {
     let qrEpisode: number | undefined;
     let qrNumbers: number[][] = [];
     let qrUrl: string | undefined;
-    let qrBox:
-      { left: number; top: number; width: number; height: number } | undefined;
     let verificationType: 'QR' | 'ONLINE_OCR' = 'ONLINE_OCR';
     try {
       // 다양한 해상도에서 QR 인식 시도 (작은 이미지 확대 시 흐려짐 방지)
@@ -199,31 +308,6 @@ export class LottoOcrService {
 
         verificationType = 'QR';
         qrUrl = decoded.data;
-
-        if (decoded.location) {
-          const xs = [
-            decoded.location.topLeftCorner.x,
-            decoded.location.topRightCorner.x,
-            decoded.location.bottomLeftCorner.x,
-            decoded.location.bottomRightCorner.x,
-          ];
-          const ys = [
-            decoded.location.topLeftCorner.y,
-            decoded.location.topRightCorner.y,
-            decoded.location.bottomLeftCorner.y,
-            decoded.location.bottomRightCorner.y,
-          ];
-          const minX = Math.max(0, Math.min(...xs) / decodedInfo.width);
-          const minY = Math.max(0, Math.min(...ys) / decodedInfo.height);
-          const maxX = Math.min(1, Math.max(...xs) / decodedInfo.width);
-          const maxY = Math.min(1, Math.max(...ys) / decodedInfo.height);
-          qrBox = {
-            left: minX,
-            top: minY,
-            width: Math.max(0, maxX - minX),
-            height: Math.max(0, maxY - minY),
-          };
-        }
 
         // Extract episode and numbers from QR URL (e.g. v=0747m011821252728m... or v=1126q...)
         const urlMatch = decoded.data.match(/v=(\d+)(.*)/);
@@ -289,8 +373,142 @@ export class LottoOcrService {
       qrNumbers,
       qrUrl,
       verificationType,
-      qrBox,
     );
+  }
+
+  private extractWordRowCandidates(allBlocks: any[]): {
+    nums: number[];
+    box: NormalizedBox;
+  }[] {
+    const wordBlocks = allBlocks
+      .filter(
+        (b: any) =>
+          b?.BlockType === 'WORD' &&
+          typeof b.Text === 'string' &&
+          b.Geometry?.BoundingBox,
+      )
+      .map((b: any) => {
+        const box = b.Geometry.BoundingBox;
+        return {
+          text: String(b.Text).trim(),
+          left: Number(box.Left),
+          top: Number(box.Top),
+          width: Number(box.Width),
+          height: Number(box.Height),
+          centerY: Number(box.Top) + Number(box.Height) / 2,
+        };
+      })
+      .filter(
+        (w) =>
+          Number.isFinite(w.left) &&
+          Number.isFinite(w.top) &&
+          Number.isFinite(w.width) &&
+          Number.isFinite(w.height) &&
+          w.width > 0 &&
+          w.height > 0,
+      );
+
+    if (wordBlocks.length < 6) return [];
+
+    const heights = wordBlocks.map((w) => w.height).sort((a, b) => a - b);
+    const medianH = heights[Math.floor(heights.length / 2)] || 0.015;
+    const rowTolerance = Math.max(0.012, medianH * 0.85);
+
+    const sortedByY = [...wordBlocks].sort((a, b) => a.centerY - b.centerY);
+    const rows: (typeof wordBlocks)[] = [];
+
+    for (const w of sortedByY) {
+      let placed = false;
+      for (const row of rows) {
+        const rowAvgY =
+          row.reduce((sum, item) => sum + item.centerY, 0) / row.length;
+        if (Math.abs(w.centerY - rowAvgY) <= rowTolerance) {
+          row.push(w);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        rows.push([w]);
+      }
+    }
+
+    const candidates: { nums: number[]; box: NormalizedBox }[] = [];
+
+    for (const row of rows) {
+      row.sort((a, b) => a.left - b.left);
+      const numberWords: { num: number; word: (typeof wordBlocks)[0] }[] = [];
+
+      for (const w of row) {
+        const cleaned = w.text
+          .replace(/[oO]/g, '0')
+          .replace(/[ilI]/g, '1')
+          .replace(/[sS]/g, '5')
+          .replace(/[zZ]/g, '2')
+          .replace(/[bB]/g, '8');
+
+        // Single 1-2 digit token (typical WORD block on lottery ticket)
+        if (/^\d{1,2}$/.test(cleaned)) {
+          const n = parseInt(cleaned, 10);
+          if (n >= 1 && n <= 45) {
+            numberWords.push({ num: n, word: w });
+          }
+          continue;
+        }
+
+        // Occasionally Textract merges 2+ adjacent numbers into one WORD token
+        const subTokens = cleaned.match(/\b([0-4]?\d)\b/g);
+        if (subTokens && subTokens.length >= 2 && subTokens.length <= 6) {
+          const parsed = subTokens.map((t) => parseInt(t, 10));
+          if (parsed.every((n) => n >= 1 && n <= 45)) {
+            for (const n of parsed) {
+              numberWords.push({ num: n, word: w });
+            }
+          }
+        }
+      }
+
+      if (numberWords.length >= 6) {
+        // Generate sliding windows of 6 so leading prefix digits don't skew matching
+        for (let i = 0; i <= numberWords.length - 6; i++) {
+          const slice = numberWords.slice(i, i + 6);
+          const nums = slice.map((item) => item.num);
+          if (new Set(nums).size !== 6) continue;
+
+          const minLeft = Math.min(...slice.map((item) => item.word.left));
+          const minTop = Math.min(...slice.map((item) => item.word.top));
+          const maxRight = Math.max(
+            ...slice.map((item) => item.word.left + item.word.width),
+          );
+          const maxBottom = Math.max(
+            ...slice.map((item) => item.word.top + item.word.height),
+          );
+
+          candidates.push({
+            nums,
+            box: {
+              left: minLeft,
+              top: minTop,
+              width: Math.max(0, maxRight - minLeft),
+              height: Math.max(0, maxBottom - minTop),
+            },
+          });
+        }
+      }
+    }
+
+    return candidates;
+  }
+
+  private toNormalizedBox(block: any): NormalizedBox | null {
+    const box = block?.Geometry?.BoundingBox;
+    if (!box) return null;
+    return {
+      left: Number(box.Left),
+      top: Number(box.Top),
+      width: Number(box.Width),
+      height: Number(box.Height),
+    };
   }
 
   private async parseTextractAndBlur(
@@ -301,7 +519,6 @@ export class LottoOcrService {
     qrNumbers?: number[][],
     qrUrl?: string,
     verificationType: 'QR' | 'ONLINE_OCR' = 'QR',
-    qrBox?: { left: number; top: number; width: number; height: number },
   ): Promise<{
     episode: number;
     rank: number;
@@ -388,11 +605,23 @@ export class LottoOcrService {
       throw new BadRequestException('로또 회차를 인식할 수 없습니다.');
     }
 
-    // 2. 번호 라인 찾기
-    const parsedBlocks: { nums: number[]; block: any }[] = [];
+    // 2. 번호 라인 찾기 (LINE 블록 + WORD Y좌표 행 병합)
+    const parsedBlocks: { nums: number[]; box: NormalizedBox | null }[] = [];
 
-    // Extract all potential number blocks from Textract
-    const textractBlocks: { nums: number[]; block: any }[] = [];
+    // Extract all potential number rows from Textract LINE blocks
+    const textractRows: {
+      nums: number[];
+      box: NormalizedBox | null;
+      source: 'WORD' | 'LINE';
+    }[] = [];
+
+    const wordRowCandidates = this.extractWordRowCandidates(
+      response.Blocks || [],
+    );
+    for (const wc of wordRowCandidates) {
+      textractRows.push({ nums: wc.nums, box: wc.box, source: 'WORD' });
+    }
+
     for (const b of blocks) {
       const line = b.Text || '';
 
@@ -401,7 +630,7 @@ export class LottoOcrService {
         /([A-E])\s*(수\s*동|자\s*동|반\s*자\s*동)?\s*(\d{1,2})\s*(\d{1,2})\s*(\d{1,2})\s*(\d{1,2})\s*(\d{1,2})\s*(\d{1,2})/,
       );
       if (numbersMatch) {
-        textractBlocks.push({
+        textractRows.push({
           nums: [
             parseInt(numbersMatch[3], 10),
             parseInt(numbersMatch[4], 10),
@@ -410,13 +639,14 @@ export class LottoOcrService {
             parseInt(numbersMatch[7], 10),
             parseInt(numbersMatch[8], 10),
           ],
-          block: b,
+          box: this.toNormalizedBox(b),
+          source: 'LINE',
         });
         continue;
       }
 
       // try fallback regex
-      let cleanedLine = line
+      const cleanedLine = line
         .replace(/[oO]/g, '0')
         .replace(/[ilI]/g, '1')
         .replace(/[sS]/g, '5')
@@ -427,7 +657,11 @@ export class LottoOcrService {
         // get the last 6 numbers
         const parsed = numsMatch.slice(-6).map((n) => parseInt(n, 10));
         if (parsed.every((n) => n >= 1 && n <= 45)) {
-          textractBlocks.push({ nums: parsed, block: b });
+          textractRows.push({
+            nums: parsed,
+            box: this.toNormalizedBox(b),
+            source: 'LINE',
+          });
         }
       }
     }
@@ -435,32 +669,47 @@ export class LottoOcrService {
     if (qrNumbers && qrNumbers.length > 0) {
       // QR 코드 데이터가 있으면 QR 데이터를 최우선으로 사용!
       for (const qrNumSet of qrNumbers) {
-        // 매칭되는 Textract block 찾기 (블러 처리를 위해)
-        // 숫자가 가장 많이 일치하는 블록을 찾는다.
-        let bestMatchBlock = null;
-        let maxMatches = -1;
+        // 매칭되는 Textract 행 찾기 (최소 4개 이상 일치해야 화이트리스트 블러 해제)
+        let bestMatchBox: NormalizedBox | null = null;
+        let maxMatches = 0;
+        let bestSource: 'WORD' | 'LINE' | null = null;
 
-        for (const tb of textractBlocks) {
+        for (const tr of textractRows) {
+          if (!tr.box) continue;
           let matches = 0;
           for (const n of qrNumSet) {
-            if (tb.nums.includes(n)) matches++;
+            if (tr.nums.includes(n)) matches++;
           }
-          if (matches > maxMatches) {
+          // Prefer higher match count; break ties in favor of tighter WORD-union box
+          if (
+            matches >= 4 &&
+            (matches > maxMatches ||
+              (matches === maxMatches &&
+                tr.source === 'WORD' &&
+                bestSource !== 'WORD'))
+          ) {
             maxMatches = matches;
-            bestMatchBlock = tb.block;
+            bestMatchBox = tr.box;
+            bestSource = tr.source;
           }
         }
 
-        // 매칭되는 블록이 없더라도 (OCR 실패) 빈 블록으로 추가하여 당첨 결과라도 맞게 나오게 함.
-        // 블러는 못하더라도 당첨 확인은 정확함!
+        // 매칭되는 블록이 없더라도 (OCR 실패) box=null로 추가하여 당첨 판정은 정확히 수행 (Fail-Closed 유지)
         parsedBlocks.push({
           nums: qrNumSet,
-          block: bestMatchBlock,
+          box: bestMatchBox,
         });
       }
     } else {
       // QR 코드 데이터가 없으면 Textract 결과 그대로 사용 (온라인 구매 내역 OCR 폴백)
-      parsedBlocks.push(...textractBlocks);
+      // WORD 행 후보와 LINE 행 후보 중복 제거 (번호 조합 기준)
+      const seenKey = new Set<string>();
+      for (const tr of textractRows) {
+        const key = [...tr.nums].sort((a, b) => a - b).join('-');
+        if (seenKey.has(key)) continue;
+        seenKey.add(key);
+        parsedBlocks.push({ nums: tr.nums, box: tr.box });
+      }
     }
 
     if (parsedBlocks.length === 0) {
@@ -491,7 +740,7 @@ export class LottoOcrService {
     const bonusNumber = winningInfo.ltBnsWnNo;
 
     let bestRank = 6;
-    const winningBlocks: any[] = [];
+    const winningBoxes: NormalizedBox[] = [];
 
     for (const pb of parsedBlocks) {
       let matchCount = 0;
@@ -509,13 +758,13 @@ export class LottoOcrService {
       else if (matchCount === 4) currentRank = 4;
       else if (matchCount === 3) currentRank = 5;
 
-      if (currentRank <= 5) {
-        winningBlocks.push(pb.block);
+      if (currentRank <= 5 && pb.box) {
+        winningBoxes.push(pb.box);
       }
       if (currentRank < bestRank) bestRank = currentRank;
     }
 
-    // 4. Blur 처리 및 S3 업로드
+    // 4. Fail-Closed Blur 처리 (전체 블러 기본, 검증된 회차·당첨 번호 행만 화이트리스트 해제)
     try {
       const metadata = await sharp(buffer).metadata();
       const imgW = metadata.width!;
@@ -523,18 +772,17 @@ export class LottoOcrService {
 
       const snippets: OverlayOptions[] = [];
 
-      const extractSnippet = async (block: any) => {
-        if (!block || !block.Geometry?.BoundingBox) return;
-        const box = block.Geometry.BoundingBox;
-        let left = Math.max(0, box.Left - 0.01);
-        let top = Math.max(0, box.Top - 0.01);
-        let width = Math.min(1 - left, box.Width + 0.02);
-        let height = Math.min(1 - top, box.Height + 0.02);
+      const extractSnippet = async (box: NormalizedBox | null) => {
+        if (!box) return;
+        const left = Math.max(0, box.left - 0.015);
+        const top = Math.max(0, box.top - 0.01);
+        const width = Math.min(1 - left, box.width + 0.03);
+        const height = Math.min(1 - top, box.height + 0.02);
 
-        let px = Math.floor(left * imgW);
-        let py = Math.floor(top * imgH);
-        let pw = Math.floor(width * imgW);
-        let ph = Math.floor(height * imgH);
+        const px = Math.floor(left * imgW);
+        const py = Math.floor(top * imgH);
+        const pw = Math.max(1, Math.floor(width * imgW));
+        const ph = Math.max(1, Math.floor(height * imgH));
 
         try {
           const snippetBuffer = await sharp(buffer)
@@ -546,43 +794,19 @@ export class LottoOcrService {
         }
       };
 
-      // 당첨된 경우만 원본 남김 (Textract 블록이 없는 QR 단독 폴백 시에는 QR 영역만 블러 처리)
-      await extractSnippet(epBlock);
-      for (const wb of winningBlocks) {
+      await extractSnippet(this.toNormalizedBox(epBlock));
+      for (const wb of winningBoxes) {
         await extractSnippet(wb);
       }
 
-      if (snippets.length > 0) {
-        // 배경을 블러 처리하고 회차·당첨 번호 영역만 선명하게 합성
-        const blurredBuffer = await sharp(buffer).blur(30).toBuffer();
-        const finalBuffer = await sharp(blurredBuffer)
-          .composite(snippets)
-          .png()
-          .toBuffer();
-        await fs.promises.writeFile(filePath, finalBuffer);
-      } else if (qrBox && qrBox.width > 0 && qrBox.height > 0) {
-        // Textract 없이 QR로만 검증된 경우: QR 코드 영역만 부분 블러해 개인식별 정보 보호
-        const pad = 0.02;
-        const px = Math.max(0, Math.floor((qrBox.left - pad) * imgW));
-        const py = Math.max(0, Math.floor((qrBox.top - pad) * imgH));
-        const pw = Math.min(
-          imgW - px,
-          Math.max(1, Math.ceil((qrBox.width + pad * 2) * imgW)),
-        );
-        const ph = Math.min(
-          imgH - py,
-          Math.max(1, Math.ceil((qrBox.height + pad * 2) * imgH)),
-        );
-        const blurredQr = await sharp(buffer)
-          .extract({ left: px, top: py, width: pw, height: ph })
-          .blur(20)
-          .toBuffer();
-        const finalBuffer = await sharp(buffer)
-          .composite([{ input: blurredQr, left: px, top: py }])
-          .png()
-          .toBuffer();
-        await fs.promises.writeFile(filePath, finalBuffer);
-      }
+      // 100% Fail-Closed: 미탐지 시에도 전체 블러를 유지하여 QR·바코드·TR번호·판매점명 유출 차단
+      const blurredBuffer = await sharp(buffer).blur(30).toBuffer();
+      const finalPipeline =
+        snippets.length > 0
+          ? sharp(blurredBuffer).composite(snippets)
+          : sharp(blurredBuffer);
+      const finalBuffer = await finalPipeline.png().toBuffer();
+      await fs.promises.writeFile(filePath, finalBuffer);
     } catch (e) {
       console.error('Blur failed:', e);
       // 블러 처리에 실패해도 분석 결과 자체는 반환함
