@@ -25,7 +25,10 @@ echo "1. Pulling latest image..."
 docker compose pull api-${TARGET_COLOR}
 
 echo "1.5. Running Database Migrations..."
-docker compose run --rm api-${TARGET_COLOR} node scripts/run-migrations.js
+if ! docker compose run --rm api-${TARGET_COLOR} node scripts/run-migrations.js; then
+    echo "Database migration failed. Aborting deployment."
+    exit 1
+fi
 
 echo "2. Starting ${TARGET_COLOR} container..."
 docker compose up -d api-${TARGET_COLOR}

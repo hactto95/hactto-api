@@ -116,11 +116,12 @@ export class AiModeratorService {
   async runDailyRoomSummaries(
     targetDate?: string,
     forceRoomId?: string,
+    skipLock = false,
   ): Promise<DailyRoomSummariesRunResult> {
     const summaryDate = targetDate ?? this.getKstDateString(new Date());
     const round = await this.getCurrentRound();
 
-    if (!forceRoomId) {
+    if (!forceRoomId && !skipLock) {
       const acquired = await this.loungeRedis.acquireCronLock(
         'daily-room-summary',
         summaryDate,
@@ -280,12 +281,12 @@ export class AiModeratorService {
     };
   }
 
-  async runWeeklyGlobalBriefing(targetRound?: number) {
+  async runWeeklyGlobalBriefing(targetRound?: number, skipLock = false) {
     const round = targetRound ?? (await this.getCurrentRound());
     const now = new Date();
     const summaryDate = this.getKstDateString(now);
 
-    if (targetRound === undefined) {
+    if (targetRound === undefined && !skipLock) {
       const acquired = await this.loungeRedis.acquireCronLock(
         'weekly-global-briefing',
         String(round),
@@ -538,9 +539,7 @@ export class AiModeratorService {
     return {
       minSummaryMessages: config?.minSummaryMessages ?? 5,
       geminiModel:
-        config?.geminiModel ??
-        process.env.GEMINI_MODEL ??
-        'gemini-3.5-flash-lite',
+        config?.geminiModel ?? process.env.GEMINI_MODEL ?? 'gemini-4-hydrogen',
       thinkingLevel: config?.thinkingLevel ?? 'low',
       systemPromptOverride: config?.systemPromptOverride ?? null,
     };

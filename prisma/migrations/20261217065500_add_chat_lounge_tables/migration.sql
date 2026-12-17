@@ -110,7 +110,7 @@ CREATE TABLE `chat_user_sanction` (
 -- CreateTable
 CREATE TABLE `chat_lounge_config` (
     `id` INTEGER NOT NULL DEFAULT 1,
-    `gemini_model` VARCHAR(80) NOT NULL DEFAULT 'gemini-3.5-flash-lite',
+    `gemini_model` VARCHAR(80) NOT NULL DEFAULT 'gemini-4-hydrogen',
     `thinking_level` VARCHAR(20) NOT NULL DEFAULT 'low',
     `daily_summary_cron` VARCHAR(40) NOT NULL DEFAULT '0 0 23 * * *',
     `weekly_briefing_cron` VARCHAR(40) NOT NULL DEFAULT '0 0 18 * * 6',

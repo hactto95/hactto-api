@@ -14,6 +14,7 @@ jest.mock('../../../libs/prisma', () => ({
     },
     chatUserSanction: {
       findFirst: jest.fn(),
+      findMany: jest.fn(),
     },
     chatMessage: {
       create: jest.fn(),
@@ -59,6 +60,7 @@ describe('ChatMessageService', () => {
       isActive: true,
     });
     (prisma.chatUserSanction.findFirst as jest.Mock).mockResolvedValue(null);
+    (prisma.chatUserSanction.findMany as jest.Mock).mockResolvedValue([]);
     (prisma.user.findUnique as jest.Mock).mockResolvedValue({
       id: 'user0001',
       nickname: '로또고수',
@@ -346,6 +348,31 @@ describe('ChatMessageService', () => {
       ]);
       expect(createCall.data.contextSnapshot[5].isTarget).toBe(true);
       expect(createCall.data.contextSnapshot[0].isTarget).toBe(false);
+    });
+
+    it('rejects reporting a message from a user who already has an active sanction', async () => {
+      (prisma.chatMessage.findUnique as jest.Mock).mockResolvedValue({
+        id: 'msg-6',
+        roomId: 'room-1',
+        userId: 'sanctioned-user',
+        senderType: 'USER',
+        messageType: 'TEXT',
+        content: '욕설',
+        metadata: null,
+        createdAt: new Date('2026-12-17T10:00:00Z'),
+      });
+      (prisma.chatUserSanction.findFirst as jest.Mock).mockResolvedValue({
+        id: 'sanction-1',
+      });
+
+      await expect(
+        service.reportMessage({
+          messageId: 'msg-6',
+          reporterId: 'rep00001',
+          reason: 'ABUSE',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.chatReport.create).not.toHaveBeenCalled();
     });
   });
 });

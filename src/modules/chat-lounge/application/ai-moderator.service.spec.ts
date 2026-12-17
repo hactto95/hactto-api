@@ -50,7 +50,7 @@ describe('AiModeratorService', () => {
       sentimentNote: '차분하고 긍정적인 분위기였습니다.',
       disclaimer: 'AI 요약은 커뮤니티 토론 정리이며 당첨을 보장하지 않습니다.',
     },
-    modelName: 'gemini-3.5-flash-lite',
+    modelName: 'gemini-4-hydrogen',
     promptTokens: 320,
     completionTokens: 140,
   };
@@ -76,7 +76,7 @@ describe('AiModeratorService', () => {
     (prisma.chatLoungeConfig.findUnique as jest.Mock).mockResolvedValue({
       id: 1,
       minSummaryMessages: 3,
-      geminiModel: 'gemini-3.5-flash-lite',
+      geminiModel: 'gemini-4-hydrogen',
       thinkingLevel: 'low',
       systemPromptOverride: null,
     });
@@ -334,7 +334,7 @@ describe('AiModeratorService', () => {
           { number: 45, uniqueUsers: 4 },
         ],
         sourceMessageCount: 120,
-        modelName: 'gemini-3.5-flash-lite',
+        modelName: 'gemini-4-hydrogen',
         promptTokens: 500,
         completionTokens: 200,
         isPublished: true,
@@ -373,7 +373,7 @@ describe('AiModeratorService', () => {
         content: safeSummaryOutput.content,
         mentionedNumbers: [{ number: 7, uniqueUsers: 5 }],
         sourceMessageCount: 50,
-        modelName: 'gemini-3.5-flash-lite',
+        modelName: 'gemini-4-hydrogen',
         promptTokens: 300,
         completionTokens: 120,
         isPublished: true,

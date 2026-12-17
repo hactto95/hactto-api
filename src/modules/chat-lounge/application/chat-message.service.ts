@@ -32,6 +32,7 @@ export interface ChatMessageDto {
   isBlinded: boolean;
   createdAt: string;
   author: ChatMessageAuthorDto | null;
+  authorSanctioned?: boolean;
 }
 
 export interface GetMessagesResult {
@@ -129,6 +130,95 @@ export class ChatMessageService {
       : { numbers: sortedNumbers };
   }
 
+  private formatKstDateTime(date: Date): string {
+    return date.toLocaleString('ko-KR', {
+      timeZone: 'Asia/Seoul',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  }
+
+  async getActiveSanction(userId: string) {
+    const now = new Date();
+    const activeSanction = await prisma.chatUserSanction.findFirst({
+      where: {
+        userId,
+        type: { in: ['MUTE', 'BAN'] },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!activeSanction) {
+      return null;
+    }
+
+    let targetMessageContents: string[] = [];
+    try {
+      const latestResolvedReport = await prisma.chatReport.findFirst({
+        where: {
+          reportedUserId: userId,
+          status: 'RESOLVED',
+        },
+        orderBy: { resolvedAt: 'desc' },
+        select: { messageId: true, reason: true, contextSnapshot: true },
+      });
+      if (latestResolvedReport?.contextSnapshot) {
+        type SnapshotItem = {
+          id?: string;
+          userId?: string | null;
+          content?: string;
+          isTarget?: boolean;
+        };
+        const snap = latestResolvedReport.contextSnapshot as
+          { messages?: SnapshotItem[] } | SnapshotItem[];
+        const list = Array.isArray(snap)
+          ? snap
+          : Array.isArray(snap?.messages)
+            ? snap.messages
+            : [];
+        const fmt = (raw?: string) => {
+          const trimmed = raw?.trim();
+          if (!trimmed) return null;
+          return trimmed.length > 100 ? `${trimmed.slice(0, 100)}...` : trimmed;
+        };
+
+        if (latestResolvedReport.reason === 'SPAM') {
+          targetMessageContents = list
+            .filter((m) => m.userId === userId)
+            .map((m) => fmt(m.content))
+            .filter((v): v is string => Boolean(v))
+            .slice(0, 5);
+        }
+
+        if (targetMessageContents.length === 0) {
+          const target =
+            list.find((m) => m.isTarget) ??
+            list.find((m) => m.id && m.id === latestResolvedReport.messageId);
+          const single = fmt(target?.content);
+          if (single) targetMessageContents = [single];
+        }
+      }
+    } catch {
+      // Ignore snapshot lookup failure
+    }
+
+    return {
+      id: activeSanction.id,
+      type: activeSanction.type,
+      reason: activeSanction.reason,
+      targetMessageContent: targetMessageContents[0] ?? null,
+      targetMessageContents,
+      expiresAt: activeSanction.expiresAt
+        ? activeSanction.expiresAt.toISOString()
+        : null,
+      createdAt: activeSanction.createdAt.toISOString(),
+    };
+  }
+
   async sendMessage(params: SendMessageParams): Promise<ChatMessageDto> {
     const { roomId, userId, content } = params;
     const messageType = params.messageType ?? 'TEXT';
@@ -153,12 +243,15 @@ export class ChatMessageService {
 
     if (activeSanction) {
       const expiryInfo = activeSanction.expiresAt
-        ? `만료 시각: ${activeSanction.expiresAt.toISOString()}`
+        ? `해제 예정: ${this.formatKstDateTime(activeSanction.expiresAt)}`
         : '영구 제재';
       const actionLabel =
         activeSanction.type === 'BAN' ? '이용 정지' : '채팅 금지';
+      const reasonPart = activeSanction.reason
+        ? ` · 사유: ${activeSanction.reason}`
+        : '';
       throw new ForbiddenException(
-        `${actionLabel} 상태입니다. (${expiryInfo})`,
+        `${actionLabel} 상태입니다.${reasonPart} (${expiryInfo})`,
       );
     }
 
@@ -263,28 +356,44 @@ export class ChatMessageService {
       ),
     );
 
-    const users =
+    const now = new Date();
+    const [users, activeSanctions] =
       userIds.length > 0
-        ? await prisma.user.findMany({
-            where: { id: { in: userIds } },
-            select: {
-              id: true,
-              nickname: true,
-              avatarUrl: true,
-              subscription: {
-                select: {
-                  plan: true,
-                  status: true,
+        ? await Promise.all([
+            prisma.user.findMany({
+              where: { id: { in: userIds } },
+              select: {
+                id: true,
+                nickname: true,
+                avatarUrl: true,
+                subscription: {
+                  select: {
+                    plan: true,
+                    status: true,
+                  },
                 },
               },
-            },
-          })
-        : [];
+            }),
+            prisma.chatUserSanction.findMany({
+              where: {
+                userId: { in: userIds },
+                type: { in: ['MUTE', 'BAN'] },
+                OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+              },
+              select: { userId: true },
+            }),
+          ])
+        : [[], []];
 
     const userMap = new Map(users.map((u) => [u.id, u]));
+    const sanctionedUserIds = new Set(activeSanctions.map((s) => s.userId));
 
     const messages = chronological.map((row) =>
-      this.toDto(row, row.userId ? (userMap.get(row.userId) ?? null) : null),
+      this.toDto(
+        row,
+        row.userId ? (userMap.get(row.userId) ?? null) : null,
+        row.userId ? sanctionedUserIds.has(row.userId) : false,
+      ),
     );
 
     return { messages, nextCursor };
@@ -332,6 +441,22 @@ export class ChatMessageService {
 
     if (!target) {
       throw new NotFoundException('신고할 메시지를 찾을 수 없습니다.');
+    }
+
+    if (target.userId) {
+      const now = new Date();
+      const existingSanction = await prisma.chatUserSanction.findFirst({
+        where: {
+          userId: target.userId,
+          type: { in: ['MUTE', 'BAN'] },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: { id: true },
+      });
+
+      if (existingSanction) {
+        throw new BadRequestException('이미 제재가 부여된 이용자입니다.');
+      }
     }
 
     const [beforeDesc, afterAsc] = await Promise.all([
@@ -401,6 +526,7 @@ export class ChatMessageService {
       avatarUrl: string | null;
       subscription?: { plan: string; status: string } | null;
     } | null,
+    authorSanctioned = false,
   ): ChatMessageDto {
     const subscriptionPlan =
       user?.subscription?.status === 'ACTIVE' ? user.subscription.plan : null;
@@ -423,6 +549,7 @@ export class ChatMessageService {
             subscriptionPlan,
           }
         : null,
+      authorSanctioned,
     };
   }
 }

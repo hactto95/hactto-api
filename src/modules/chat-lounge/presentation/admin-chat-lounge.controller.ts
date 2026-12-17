@@ -12,6 +12,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AppGateway } from '../../../app.gateway';
 import { Admin } from '../../../common/decorators/admin.decorator';
 import {
   ChatReportStatus,
@@ -45,6 +46,7 @@ export class AdminChatLoungeController {
   constructor(
     private readonly loungeRedis: LoungeRedisService,
     private readonly loungeGateway: LoungeGateway,
+    private readonly appGateway: AppGateway,
     private readonly moderationFilter: ChatModerationFilterService,
     private readonly aiModeratorService: AiModeratorService,
     private readonly chatArchivePurgeService: ChatArchivePurgeService,
@@ -284,12 +286,59 @@ export class AdminChatLoungeController {
 
     const nicknameMap = new Map(users.map((u) => [u.id, u.nickname]));
 
+    const reportedUserIds = Array.from(
+      new Set(
+        reports
+          .map((r) => r.reportedUserId)
+          .filter(
+            (uid): uid is string => typeof uid === 'string' && uid.length > 0,
+          ),
+      ),
+    );
+
+    const now = new Date();
+    const pastSanctions =
+      reportedUserIds.length > 0
+        ? await prisma.chatUserSanction.findMany({
+            where: { userId: { in: reportedUserIds } },
+            orderBy: { createdAt: 'desc' },
+            take: 200,
+          })
+        : [];
+
+    const sanctionsByUser = new Map<
+      string,
+      Array<{
+        id: string;
+        type: string;
+        reason: string;
+        expiresAt: Date | null;
+        createdAt: Date;
+        isActive: boolean;
+      }>
+    >();
+    for (const s of pastSanctions) {
+      const list = sanctionsByUser.get(s.userId) ?? [];
+      list.push({
+        id: s.id,
+        type: s.type,
+        reason: s.reason,
+        expiresAt: s.expiresAt,
+        createdAt: s.createdAt,
+        isActive: s.expiresAt === null || s.expiresAt > now,
+      });
+      sanctionsByUser.set(s.userId, list);
+    }
+
     return reports.map((report) => ({
       ...report,
       reporterNickname: nicknameMap.get(report.reporterId) ?? null,
       reportedUserNickname: report.reportedUserId
         ? (nicknameMap.get(report.reportedUserId) ?? null)
         : null,
+      reportedUserSanctionHistory: report.reportedUserId
+        ? (sanctionsByUser.get(report.reportedUserId) ?? [])
+        : [],
     }));
   }
 
@@ -329,14 +378,66 @@ export class AdminChatLoungeController {
         ? new Date(Date.now() + dto.sanctionHours * 60 * 60 * 1000)
         : null;
 
+      const reason = dto.sanctionReason?.trim() || '신고 처리에 따른 제재';
       sanction = await prisma.chatUserSanction.create({
         data: {
           userId: report.reportedUserId,
           type: dto.sanctionType,
-          reason: dto.sanctionReason?.trim() || '신고 처리에 따른 제재',
+          reason,
           expiresAt,
           createdBy: 'admin',
         },
+      });
+
+      const actionLabel =
+        dto.sanctionType === 'BAN' ? '토론방 이용 정지' : '토론방 채팅 금지';
+      const expiryLabel = expiresAt
+        ? `${expiresAt.toLocaleString('ko-KR', {
+            timeZone: 'Asia/Seoul',
+            year: 'numeric',
+            month: 'numeric',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          })} 해제 예정`
+        : '영구 제재';
+
+      const targetMessages = this.extractTargetMessagesFromSnapshot(
+        report.contextSnapshot,
+        report.messageId,
+        report.reportedUserId,
+        report.reason === 'SPAM',
+      );
+      const targetLines =
+        targetMessages.length > 0
+          ? `\n${targetMessages.map((m) => `대상 채팅: "${m}"`).join('\n')}`
+          : '';
+
+      try {
+        const notification = await prisma.notification.create({
+          data: {
+            userId: report.reportedUserId,
+            title: `[로또 토론방] ${actionLabel} 안내`,
+            content: `커뮤니티 운영 정책에 따라 ${actionLabel} 처리되었습니다.\n사유: ${reason}${targetLines}\n기간: ${expiryLabel}`,
+          },
+        });
+        this.appGateway.sendToUser(
+          report.reportedUserId,
+          'new-notification',
+          notification,
+        );
+      } catch {
+        // Ignore notification errors so report resolution never fails
+      }
+
+      this.loungeGateway.emitUserSanction(report.reportedUserId, {
+        id: sanction.id,
+        type: sanction.type,
+        reason: sanction.reason,
+        targetMessageContent: targetMessages[0] ?? null,
+        targetMessageContents: targetMessages,
+        expiresAt: sanction.expiresAt ? sanction.expiresAt.toISOString() : null,
+        createdAt: sanction.createdAt.toISOString(),
       });
     }
 
@@ -352,6 +453,116 @@ export class AdminChatLoungeController {
     return {
       report: updatedReport,
       sanction,
+    };
+  }
+
+  @ApiOperation({ summary: '[Admin] 활성 채팅 제재 목록 조회' })
+  @Get('sanctions')
+  async getSanctions(@Query('activeOnly') activeOnlyStr?: string) {
+    const activeOnly = activeOnlyStr !== 'false';
+    const now = new Date();
+
+    const sanctions = await prisma.chatUserSanction.findMany({
+      where: activeOnly
+        ? {
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          }
+        : undefined,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+
+    const userIds = Array.from(new Set(sanctions.map((s) => s.userId)));
+    const users =
+      userIds.length > 0
+        ? await prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, nickname: true, email: true },
+          })
+        : [];
+    const userMap = new Map(users.map((u) => [u.id, u]));
+
+    return sanctions.map((s) => {
+      const u = userMap.get(s.userId);
+      const isActive = s.expiresAt === null || s.expiresAt > now;
+      return {
+        ...s,
+        isActive,
+        nickname: u?.nickname ?? null,
+        email: u?.email ?? null,
+      };
+    });
+  }
+
+  @ApiOperation({ summary: '[Admin] 채팅 제재 즉시 해제 (1:1 문의 소명 등)' })
+  @Post('sanctions/:id/revoke')
+  async revokeSanction(@Param('id') id: string) {
+    const sanction = await prisma.chatUserSanction.findUnique({
+      where: { id },
+    });
+
+    if (!sanction) {
+      throw new NotFoundException('제재 내역을 찾을 수 없습니다.');
+    }
+
+    const now = new Date();
+    const updated = await prisma.chatUserSanction.update({
+      where: { id },
+      data: {
+        expiresAt: now,
+      },
+    });
+
+    const actionLabel =
+      sanction.type === 'BAN' ? '토론방 이용 정지' : '토론방 채팅 금지';
+
+    // Auto-answer any pending CHAT_SANCTION appeal inquiries for this user
+    let autoAnsweredInquiriesCount = 0;
+    try {
+      const autoAnswerResult = await prisma.inquiry.updateMany({
+        where: {
+          userId: sanction.userId,
+          type: 'CHAT_SANCTION',
+          status: 'PENDING',
+        },
+        data: {
+          status: 'ANSWERED',
+          answer: `안녕하세요, Hactto 운영팀입니다.\n소명 내용을 검토하여 로또 토론방 ${actionLabel} 제재를 즉시 해제 처리하였습니다.\n지금부터 로또 토론방에 정상적으로 참여하실 수 있습니다.`,
+          answeredAt: now,
+        },
+      });
+      autoAnsweredInquiriesCount = autoAnswerResult.count;
+    } catch {
+      // Ignore inquiry auto-answer failure so sanction revocation never fails
+    }
+
+    try {
+      const notification = await prisma.notification.create({
+        data: {
+          userId: sanction.userId,
+          title: `[로또 토론방] ${actionLabel} 해제 안내`,
+          content: `관리자 검토에 따라 ${actionLabel} 제재가 즉시 해제되었습니다.\n지금부터 로또 토론방에 정상적으로 참여하실 수 있습니다.${
+            autoAnsweredInquiriesCount > 0
+              ? '\n접수하신 1:1 채팅 제재 해제 문의에도 답변이 완료되었습니다.'
+              : ''
+          }`,
+        },
+      });
+      this.appGateway.sendToUser(
+        sanction.userId,
+        'new-notification',
+        notification,
+      );
+    } catch {
+      // Ignore notification failure
+    }
+
+    this.loungeGateway.emitUserSanction(sanction.userId, null);
+
+    return {
+      revoked: true,
+      sanction: updated,
+      autoAnsweredInquiriesCount,
     };
   }
 
@@ -407,7 +618,7 @@ export class AdminChatLoungeController {
       update: updateData,
       create: {
         id: 1,
-        geminiModel: dto.geminiModel?.trim() ?? 'gemini-3.5-flash-lite',
+        geminiModel: dto.geminiModel?.trim() ?? 'gemini-4-hydrogen',
         thinkingLevel: dto.thinkingLevel?.trim() ?? 'low',
         dailySummaryCron: dto.dailySummaryCron?.trim() ?? '0 0 23 * * *',
         weeklyBriefingCron: dto.weeklyBriefingCron?.trim() ?? '0 0 18 * * 6',
@@ -437,13 +648,14 @@ export class AdminChatLoungeController {
     return this.aiModeratorService.runDailyRoomSummaries(
       undefined,
       dto?.roomId,
+      true,
     );
   }
 
   @ApiOperation({ summary: '[Admin] AI 주간 전체 브리핑 수동 실행' })
   @Post('ai/trigger-weekly')
   async triggerWeeklyBriefing(@Body() dto?: TriggerWeeklyBriefingDto) {
-    return this.aiModeratorService.runWeeklyGlobalBriefing(dto?.round);
+    return this.aiModeratorService.runWeeklyGlobalBriefing(dto?.round, true);
   }
 
   @ApiOperation({ summary: '[Admin] AI 요약/브리핑 목록 조회 (비공개 포함)' })
@@ -555,6 +767,51 @@ export class AdminChatLoungeController {
   @Delete('archives/:id')
   async deleteArchive(@Param('id') id: string) {
     return this.chatArchivePurgeService.deleteAdminArchive(id);
+  }
+
+  private extractTargetMessagesFromSnapshot(
+    snapshot: Prisma.JsonValue | null | undefined,
+    messageId: string | null,
+    reportedUserId: string | null,
+    includeMultipleForSpam: boolean,
+  ): string[] {
+    if (!snapshot || typeof snapshot !== 'object') {
+      return [];
+    }
+    type SnapshotItem = {
+      id?: string;
+      userId?: string | null;
+      content?: string;
+      isTarget?: boolean;
+    };
+    const items: SnapshotItem[] = Array.isArray(snapshot)
+      ? (snapshot as SnapshotItem[])
+      : Array.isArray((snapshot as { messages?: unknown }).messages)
+        ? (snapshot as { messages: SnapshotItem[] }).messages
+        : [];
+
+    const format = (raw?: string): string | null => {
+      const trimmed = raw?.trim();
+      if (!trimmed) return null;
+      return trimmed.length > 100 ? `${trimmed.slice(0, 100)}...` : trimmed;
+    };
+
+    if (includeMultipleForSpam && reportedUserId) {
+      const spamMsgs = items
+        .filter((m) => m.userId === reportedUserId)
+        .map((m) => format(m.content))
+        .filter((v): v is string => Boolean(v))
+        .slice(0, 5);
+      if (spamMsgs.length > 0) {
+        return spamMsgs;
+      }
+    }
+
+    const target =
+      items.find((m) => m.isTarget) ??
+      items.find((m) => m.id && messageId && m.id === messageId);
+    const single = format(target?.content);
+    return single ? [single] : [];
   }
 
   private getKstTodayStart(): Date {

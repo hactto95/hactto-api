@@ -143,6 +143,17 @@ export class ChatLoungeController {
     );
   }
 
+  @ApiOperation({ summary: '내 활성 채팅 제재 상태 조회' })
+  @UseGuards(JwtAuthGuard)
+  @Get('my-sanction')
+  async getMySanction(@Req() req: AuthenticatedRequest) {
+    const userId = req.user?.sub || req.user?.id;
+    if (!userId) {
+      throw new BadRequestException('사용자 정보를 확인할 수 없습니다.');
+    }
+    return this.chatMessageService.getActiveSanction(userId);
+  }
+
   @ApiOperation({ summary: '채팅 메시지 신고' })
   @UseGuards(JwtAuthGuard)
   @Post('messages/:id/report')

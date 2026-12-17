@@ -151,7 +151,7 @@ model ChatUserSanction {
 
 model ChatLoungeConfig {
   id                   Int      @id @default(1)
-  geminiModel          String   @default("gemini-3.5-flash-lite") @map("gemini_model") @db.VarChar(80)
+  geminiModel          String   @default("gemini-4-hydrogen") @map("gemini_model") @db.VarChar(80)
   thinkingLevel        String   @default("low") @map("thinking_level") @db.VarChar(20)
   dailySummaryCron     String   @default("0 0 23 * * *") @map("daily_summary_cron") @db.VarChar(40)
   weeklyBriefingCron   String   @default("0 0 18 * * 6") @map("weekly_briefing_cron") @db.VarChar(40)

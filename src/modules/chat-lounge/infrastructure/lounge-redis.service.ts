@@ -23,6 +23,24 @@ export class LoungeRedisService {
     return `${LoungeRedisService.ROOM_ONLINE_PREFIX}${roomId}${LoungeRedisService.ROOM_ONLINE_SUFFIX}`;
   }
 
+  async clearAllRoomOnlineCounts(): Promise<void> {
+    try {
+      const client = this.redisService.getClient();
+      const pattern = `${LoungeRedisService.ROOM_ONLINE_PREFIX}*${LoungeRedisService.ROOM_ONLINE_SUFFIX}`;
+      const keys = await client.keys(pattern);
+      if (keys.length > 0) {
+        await client.del(...keys);
+        this.logger.log(
+          `Cleared ${keys.length} stale lounge online presence key(s) on startup`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Redis clearAllRoomOnlineCounts failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
   async addRoomMember(roomId: string, socketId: string): Promise<number> {
     try {
       const client = this.redisService.getClient();

@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import {
   ConnectedSocket,
@@ -42,13 +47,18 @@ interface DeleteMessageSocketPayload {
   },
 })
 export class LoungeGateway
-  implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
+  implements
+    OnModuleInit,
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnModuleDestroy
 {
   @WebSocketServer()
   server: Server | Namespace;
 
   private readonly logger = new Logger(LoungeGateway.name);
   private readonly socketRooms = new Map<string, Set<string>>();
+  private readonly userSockets = new Map<string, Set<string>>();
   private readonly presenceTimers = new Map<string, NodeJS.Timeout>();
   private static readonly PRESENCE_DEBOUNCE_MS = 300;
 
@@ -58,11 +68,16 @@ export class LoungeGateway
     private readonly chatMessageService: ChatMessageService,
   ) {}
 
+  async onModuleInit(): Promise<void> {
+    await this.loungeRedis.clearAllRoomOnlineCounts();
+  }
+
   onModuleDestroy(): void {
     for (const timer of this.presenceTimers.values()) {
       clearTimeout(timer);
     }
     this.presenceTimers.clear();
+    void this.loungeRedis.clearAllRoomOnlineCounts();
   }
 
   async handleConnection(client: Socket): Promise<void> {
@@ -87,6 +102,12 @@ export class LoungeGateway
         secret: process.env.JWT_ACCESS_SECRET || 'fallback-access-secret',
       });
       (client.data as { user?: JwtPayload }).user = payload;
+      let sockets = this.userSockets.get(payload.sub);
+      if (!sockets) {
+        sockets = new Set<string>();
+        this.userSockets.set(payload.sub, sockets);
+      }
+      sockets.add(client.id);
       this.logger.debug(
         `Authenticated lounge client connected: ${payload.sub} (${client.id})`,
       );
@@ -98,6 +119,17 @@ export class LoungeGateway
   }
 
   async handleDisconnect(client: Socket): Promise<void> {
+    const userId = (client.data as { user?: JwtPayload })?.user?.sub;
+    if (userId) {
+      const sockets = this.userSockets.get(userId);
+      if (sockets) {
+        sockets.delete(client.id);
+        if (sockets.size === 0) {
+          this.userSockets.delete(userId);
+        }
+      }
+    }
+
     const rooms = this.socketRooms.get(client.id);
     this.socketRooms.delete(client.id);
 
@@ -122,6 +154,25 @@ export class LoungeGateway
     const roomId = payload?.roomId;
     if (!roomId || typeof roomId !== 'string') {
       return { ok: false, error: '채팅방 ID가 필요합니다.' };
+    }
+
+    const userId = (client.data as { user?: JwtPayload })?.user?.sub;
+    if (userId) {
+      const now = new Date();
+      const activeBan = await prisma.chatUserSanction.findFirst({
+        where: {
+          userId,
+          type: 'BAN',
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: { id: true },
+      });
+      if (activeBan) {
+        return {
+          ok: false,
+          error: '라운지 이용 정지 상태에서는 채팅방에 입장할 수 없습니다.',
+        };
+      }
     }
 
     const room = await prisma.chatRoom.findUnique({
@@ -237,6 +288,27 @@ export class LoungeGateway
             ? error.message
             : '메시지 삭제에 실패했습니다.',
       };
+    }
+  }
+
+  emitUserSanction(
+    userId: string,
+    sanction: {
+      id: string;
+      type: string;
+      reason: string;
+      targetMessageContent?: string | null;
+      targetMessageContents?: string[];
+      expiresAt: string | null;
+      createdAt: string;
+    } | null,
+  ): void {
+    const socketIds = this.userSockets.get(userId);
+    if (!socketIds || socketIds.size === 0 || !this.server) {
+      return;
+    }
+    for (const socketId of socketIds) {
+      this.server.to(socketId).emit('sanction:updated', sanction);
     }
   }
 
