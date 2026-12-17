@@ -7,12 +7,14 @@ import {
   Param,
   Body,
   Query,
+  Res,
   BadRequestException,
   NotFoundException,
   UnauthorizedException,
   UseGuards,
   Logger,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { prisma } from '../../../libs/prisma';
@@ -28,7 +30,10 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import * as fs from 'fs';
 import * as path from 'path';
-import { LottoOcrService } from '../application/lotto-ocr.service';
+import {
+  LottoOcrService,
+  WinningLineInfo,
+} from '../application/lotto-ocr.service';
 import {
   PostArchiveLinkService,
   parsePredictionNumbers,
@@ -51,6 +56,39 @@ export class BoardController {
   private readonly logger = new Logger(BoardController.name);
   private static readonly HIGHLIGHTS_CACHE_KEY = 'board:highlights:v1';
   private static readonly HIGHLIGHTS_CACHE_TTL = 60;
+  private readonly winningNumberCache = new Map<
+    number,
+    { numbers: number[]; bonusNumber: number }
+  >();
+
+  private async getWinningNumberCached(
+    episode: number,
+  ): Promise<{ numbers: number[]; bonusNumber: number } | null> {
+    const cached = this.winningNumberCache.get(episode);
+    if (cached) return cached;
+
+    const row = await prisma.winningNumber.findUnique({
+      where: { episode },
+    });
+    if (!row) {
+      // Positive-only caching: never cache null so Saturday draw updates take effect immediately
+      return null;
+    }
+
+    const entry = {
+      numbers: [
+        row.lt1WnNo,
+        row.lt2WnNo,
+        row.lt3WnNo,
+        row.lt4WnNo,
+        row.lt5WnNo,
+        row.lt6WnNo,
+      ],
+      bonusNumber: row.ltBnsWnNo,
+    };
+    this.winningNumberCache.set(episode, entry);
+    return entry;
+  }
 
   private async invalidateHighlightsCache(): Promise<void> {
     try {
@@ -79,6 +117,8 @@ export class BoardController {
     @Query('page') pageStr: string = '1',
     @Query('limit') limitStr: string = '15',
     @Query('aiOnly') aiOnly?: string,
+    @Query('myPosts') myPosts?: string,
+    @Res({ passthrough: true }) res?: Response,
   ) {
     const page = Math.max(1, parseInt(pageStr, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(limitStr, 10) || 15));
@@ -88,6 +128,21 @@ export class BoardController {
       isDeleted: false,
       isBlocked: false,
     };
+    if (myPosts === 'true') {
+      res?.setHeader('Cache-Control', 'private, no-store');
+      let userId: string | undefined;
+      try {
+        userId = this.requestParser.getUserId();
+      } catch {
+        userId = undefined;
+      }
+      if (!userId) {
+        throw new UnauthorizedException(
+          '내 게시글을 조회하려면 로그인이 필요합니다.',
+        );
+      }
+      where.userId = userId;
+    }
     if (category && category !== 'ALL') {
       where.category = category;
       if (category === BoardCategory.WINNING) {
@@ -161,6 +216,7 @@ export class BoardController {
           : [];
         const rest = { ...post };
         delete rest.archiveLinks;
+        delete rest.lottoIdentifier;
         return {
           ...rest,
           archivePreview:
@@ -461,10 +517,44 @@ export class BoardController {
         post.archiveLinks ?? [],
       );
 
+    let winningLines: WinningLineInfo[] = [];
+    if (
+      post.category === BoardCategory.WINNING &&
+      post.lottoIdentifier &&
+      post.verificationType !== 'ONLINE_OCR'
+    ) {
+      try {
+        const parsed = LottoOcrService.parseQrGamesFromIdentifier(
+          post.lottoIdentifier,
+        );
+        if (parsed) {
+          const winningInfo = await this.getWinningNumberCached(parsed.episode);
+          if (winningInfo) {
+            winningLines = LottoOcrService.computeWinningLines(
+              parsed.games,
+              winningInfo.numbers,
+              winningInfo.bonusNumber,
+            );
+          } else {
+            this.logger.warn(
+              `[BoardController] WinningNumber not found for episode=${parsed.episode} (postId=${post.id})`,
+            );
+          }
+        }
+      } catch (err) {
+        this.logger.warn(
+          `[BoardController] Failed to derive winningLines for postId=${post.id}:`,
+          err,
+        );
+      }
+    }
+
     return {
       success: true,
       data: {
         ...post,
+        lottoIdentifier: undefined,
+        winningLines,
         contentFormat: post.contentFormat ?? 'PLAIN',
         archiveLinks: enrichedArchiveLinks,
         aiMetadata: resolvedAiMetadata,
@@ -936,6 +1026,11 @@ export class BoardController {
         );
         if (fs.existsSync(filePath)) {
           await fs.promises.unlink(filePath);
+        }
+        const privateOriginalPath =
+          LottoOcrService.getPrivateOriginalPath(filename);
+        if (fs.existsSync(privateOriginalPath)) {
+          await fs.promises.unlink(privateOriginalPath);
         }
       } catch (err) {
         console.error('Failed to delete local object when deleting post:', err);
