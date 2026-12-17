@@ -59,6 +59,22 @@ export interface WinningNumberDrawDelayedNotification {
   phase: 'PRIMARY' | 'LATE_RETRY';
 }
 
+export interface ChatLoungeSummaryFailedRoom {
+  roomId: string;
+  roomTitle: string;
+  roomSlug: string;
+  error: string;
+}
+
+export interface ChatLoungeSummaryFailedNotification {
+  scope: 'ROOM_DAILY' | 'GLOBAL_PRE_DRAW';
+  round: number;
+  summaryDate: string;
+  modelName: string;
+  failedRooms?: ChatLoungeSummaryFailedRoom[];
+  errorMessage?: string;
+}
+
 const SHORTS_DAY_TYPE_LABELS: Record<string, string> = {
   MON_TRIVIA: '월 07:00 K-로또 퀴즈',
   MON_EVENING_TREND: '월 18:00 주간 번호 시그널',
@@ -731,6 +747,87 @@ export class SlackNotifierService {
     } catch (err) {
       this.logger.error(
         'Failed to send winning number draw delayed Slack notification:',
+        err,
+      );
+      return false;
+    }
+  }
+
+  async notifyChatLoungeSummaryFailed(
+    data: ChatLoungeSummaryFailedNotification,
+  ): Promise<boolean> {
+    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+    if (!webhookUrl) {
+      this.logger.debug(
+        'SLACK_WEBHOOK_URL is not set. Skipping chat lounge summary failure Slack notification.',
+      );
+      return false;
+    }
+
+    const nowKst = new Date().toLocaleString('ko-KR', {
+      timeZone: 'Asia/Seoul',
+    });
+    const adminUrl = this.buildAdminUrl('CHAT_LOUNGE');
+    const isGlobal = data.scope === 'GLOBAL_PRE_DRAW';
+    const scopeLabel = isGlobal
+      ? '토요일 18시 종합 브리핑'
+      : '일일 23시 채팅방 요약';
+    const headerText = `🚨 로또 토론방 AI ${scopeLabel} 실패`;
+
+    const failedDetails =
+      data.failedRooms && data.failedRooms.length > 0
+        ? data.failedRooms
+            .map((r) => `• *${r.roomTitle}* (\`${r.roomSlug}\`): ${r.error}`)
+            .join('\n')
+        : `• ${data.errorMessage || '알 수 없는 오류'}`;
+
+    const payload = {
+      text: `${headerText} (제 ${data.round}회 / ${data.summaryDate})`,
+      blocks: [
+        {
+          type: 'header',
+          text: {
+            type: 'plain_text',
+            text: headerText,
+            emoji: true,
+          },
+        },
+        {
+          type: 'section',
+          text: {
+            type: 'mrkdwn',
+            text: `*대상 회차:* 제 ${data.round}회 (${data.summaryDate})\n*모델:* \`${data.modelName}\`\n*발생 시각:* ${nowKst}\n\n*실패 내역:*\n${failedDetails}`,
+          },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '토론방 관리에서 실패 방 수동 실행',
+                emoji: false,
+              },
+              url: adminUrl,
+              style: 'danger',
+            },
+          ],
+        },
+      ],
+    };
+
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch (err) {
+      this.logger.error(
+        'Failed to send chat lounge summary failure Slack notification:',
         err,
       );
       return false;
