@@ -38,7 +38,18 @@ describe('AiModeratorService', () => {
   let service: AiModeratorService;
   let summarizer: jest.Mocked<ILlmSummarizerPort>;
   let numberAggregator: NumberMentionAggregatorService;
-  let loungeRedis: jest.Mocked<Pick<LoungeRedisService, 'acquireCronLock'>>;
+  let loungeRedis: jest.Mocked<
+    Pick<
+      LoungeRedisService,
+      | 'acquireCronLock'
+      | 'acquireAiJobLock'
+      | 'refreshAiJobLock'
+      | 'releaseAiJobLock'
+      | 'setAiJobState'
+      | 'getAiJobState'
+      | 'getLatestAiJobState'
+    >
+  >;
   let loungeGateway: jest.Mocked<
     Pick<LoungeGateway, 'emitAiSummary' | 'emitGlobalBriefing'>
   >;
@@ -70,6 +81,14 @@ describe('AiModeratorService', () => {
     numberAggregator = new NumberMentionAggregatorService();
     loungeRedis = {
       acquireCronLock: jest.fn().mockResolvedValue(true),
+      acquireAiJobLock: jest
+        .fn()
+        .mockResolvedValue({ acquired: true, existingJobId: null }),
+      refreshAiJobLock: jest.fn().mockResolvedValue(undefined),
+      releaseAiJobLock: jest.fn().mockResolvedValue(undefined),
+      setAiJobState: jest.fn().mockResolvedValue(undefined),
+      getAiJobState: jest.fn().mockResolvedValue(null),
+      getLatestAiJobState: jest.fn().mockResolvedValue(null),
     };
     loungeGateway = {
       emitAiSummary: jest.fn(),
@@ -391,6 +410,143 @@ describe('AiModeratorService', () => {
             }),
           ],
         }),
+      );
+    });
+
+    it('skips rooms with existing ROOM_DAILY summary when skipExistingRooms=true', async () => {
+      (prisma.chatRoom.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'room-done',
+          slug: 'carryover',
+          title: '이월수·이웃수 토론방',
+          topicTag: '이월수',
+          description: '이월수',
+        },
+        {
+          id: 'room-missing',
+          slug: 'hot-cold',
+          title: '열번호·냉번호 분석방',
+          topicTag: '열번호',
+          description: '열냉번호',
+        },
+      ]);
+      (prisma.chatAiSummary.findFirst as jest.Mock)
+        .mockResolvedValueOnce({
+          id: 'existing-sum-1',
+          title: '[2026-12-18] 기존 요약',
+        })
+        .mockResolvedValueOnce(null);
+      (prisma.chatMessage.findMany as jest.Mock).mockResolvedValue([
+        {
+          userId: 'u1',
+          content: '#7',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-18T05:00:00Z'),
+        },
+        {
+          userId: 'u2',
+          content: '#14',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-18T05:01:00Z'),
+        },
+        {
+          userId: 'u3',
+          content: '#21',
+          messageType: 'TEXT',
+          metadata: null,
+          createdAt: new Date('2026-12-18T05:02:00Z'),
+        },
+      ]);
+      (prisma.chatAiSummary.create as jest.Mock).mockResolvedValue({
+        id: 'sum-new',
+      });
+      (prisma.chatMessage.create as jest.Mock).mockResolvedValue({
+        id: 'ai-msg-new',
+      });
+
+      const result = await service.runDailyRoomSummaries(
+        '2026-12-18',
+        undefined,
+        true,
+        { skipExistingRooms: true },
+      );
+
+      expect(result.processedRooms).toBe(1);
+      expect(result.skippedRooms).toBe(1);
+      expect(summarizer.summarize).toHaveBeenCalledTimes(1);
+      expect(summarizer.summarize).toHaveBeenCalledWith(
+        expect.objectContaining({ roomSlug: 'hot-cold' }),
+      );
+    });
+  });
+
+  describe('triggerManualDailySummaryAsync & getDailySummaryJob', () => {
+    it('defaults targetDate to yesterday KST and returns RUNNING state immediately', async () => {
+      (prisma.chatRoom.findMany as jest.Mock).mockResolvedValue([]);
+
+      const job = await service.triggerManualDailySummaryAsync();
+
+      expect(job.status).toBe('RUNNING');
+      expect(job.alreadyRunning).toBe(false);
+      expect(job.summaryDate).toBe(service.getKstYesterdayDateString());
+      expect(loungeRedis.setAiJobState).toHaveBeenCalled();
+    });
+
+    it('returns existing RUNNING job when lock is already held', async () => {
+      const activeJob = {
+        jobId: 'existing-job-1',
+        summaryDate: '2026-12-18',
+        roomId: null,
+        round: 1201,
+        status: 'RUNNING' as const,
+        totalRooms: 5,
+        completedRooms: 2,
+        processedRooms: 2,
+        skippedRooms: 0,
+        summaryIds: ['s1', 's2'],
+        failedRooms: [],
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      loungeRedis.acquireAiJobLock.mockResolvedValue({
+        acquired: false,
+        existingJobId: 'existing-job-1',
+      });
+      loungeRedis.getAiJobState.mockResolvedValue(activeJob);
+
+      const result = await service.triggerManualDailySummaryAsync('2026-12-18');
+
+      expect(result.alreadyRunning).toBe(true);
+      expect(result.jobId).toBe('existing-job-1');
+    });
+
+    it('marks RUNNING job as FAILED when updatedAt exceeds 35 minutes (stalled)', async () => {
+      const staleTime = new Date(Date.now() - 40 * 60 * 1000).toISOString();
+      loungeRedis.getAiJobState.mockResolvedValue({
+        jobId: 'stale-job',
+        summaryDate: '2026-12-18',
+        roomId: null,
+        round: 1201,
+        status: 'RUNNING',
+        totalRooms: 5,
+        completedRooms: 1,
+        processedRooms: 1,
+        skippedRooms: 0,
+        summaryIds: ['s1'],
+        failedRooms: [],
+        startedAt: staleTime,
+        updatedAt: staleTime,
+      });
+
+      const job = await service.getDailySummaryJob('stale-job');
+
+      expect(job?.status).toBe('FAILED');
+      expect(job?.error).toContain('35분');
+      expect(loungeRedis.setAiJobState).toHaveBeenCalledWith(
+        expect.objectContaining({ jobId: 'stale-job', status: 'FAILED' }),
+        expect.any(Number),
       );
     });
   });

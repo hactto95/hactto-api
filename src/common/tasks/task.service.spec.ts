@@ -17,6 +17,9 @@ jest.mock('../../libs/prisma', () => ({
     honEvent: {
       createMany: jest.fn(),
     },
+    winningNumber: {
+      findFirst: jest.fn(),
+    },
     $transaction: jest.fn(),
   },
 }));
@@ -228,6 +231,102 @@ describe('TaskService', () => {
         attempts: 2,
         phase: 'PRIMARY',
       });
+    });
+
+    it('skips Saturday 22:00 LATE_RETRY when today Saturday episode is already drawn in DB', async () => {
+      jest.useFakeTimers({ doNotFake: ['setTimeout'] });
+      // 2026-12-12 22:00:00 KST (Saturday, episode 1254)
+      jest.setSystemTime(new Date('2026-12-12T13:00:00.000Z'));
+
+      try {
+        (prisma.winningNumber.findFirst as jest.Mock).mockResolvedValue({
+          episode: 1254,
+        });
+
+        const commandBusMock = {
+          execute: jest.fn().mockResolvedValue({
+            status: 'waiting_new_episode',
+            episode: 1254,
+          }),
+        } as unknown as CommandBus;
+        const systemStatusMock = {
+          updateProgress: jest.fn().mockResolvedValue(undefined),
+          setAnalysisStatus: jest.fn().mockResolvedValue(undefined),
+        } as unknown as SystemStatusService;
+        const slackMock = {
+          notifyWinningNumberDrawDelayed: jest.fn().mockResolvedValue(true),
+        };
+
+        const service = new TaskService(
+          commandBusMock,
+          systemStatusMock,
+          honRepository,
+          {} as IPaymentRepository,
+          undefined,
+          slackMock as any,
+        );
+
+        await (service as any).runWinningNumberFetchCycle({
+          maxRetries: 2,
+          retryIntervalMs: 0,
+          phase: 'LATE_RETRY',
+          updateProgress: false,
+        });
+
+        expect(commandBusMock.execute).not.toHaveBeenCalled();
+        expect(slackMock.notifyWinningNumberDrawDelayed).not.toHaveBeenCalled();
+        expect(systemStatusMock.setAnalysisStatus).toHaveBeenCalledWith(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('runs Saturday 22:00 LATE_RETRY normally when today Saturday episode is not yet drawn in DB', async () => {
+      jest.useFakeTimers({ doNotFake: ['setTimeout'] });
+      // 2026-12-12 22:00:00 KST (Saturday, expected episode 1254)
+      jest.setSystemTime(new Date('2026-12-12T13:00:00.000Z'));
+
+      try {
+        (prisma.winningNumber.findFirst as jest.Mock).mockResolvedValue({
+          episode: 1253,
+        });
+
+        const commandBusMock = {
+          execute: jest
+            .fn()
+            .mockResolvedValueOnce({ status: 'success', episode: 1254 })
+            .mockResolvedValue(undefined),
+        } as unknown as CommandBus;
+        const systemStatusMock = {
+          updateProgress: jest.fn().mockResolvedValue(undefined),
+          setAnalysisStatus: jest.fn().mockResolvedValue(undefined),
+        } as unknown as SystemStatusService;
+        const slackMock = {
+          notifyWinningNumberDrawDelayed: jest.fn().mockResolvedValue(true),
+        };
+
+        const service = new TaskService(
+          commandBusMock,
+          systemStatusMock,
+          honRepository,
+          {} as IPaymentRepository,
+          undefined,
+          slackMock as any,
+        );
+
+        await (service as any).runWinningNumberFetchCycle({
+          maxRetries: 2,
+          retryIntervalMs: 0,
+          phase: 'LATE_RETRY',
+          updateProgress: false,
+        });
+
+        // 1: FetchRecentWinningNumber, 2: Analyze, 3: FetchWinningShops, 4: GenerateShortsJob
+        expect(commandBusMock.execute).toHaveBeenCalledTimes(4);
+        expect(slackMock.notifyWinningNumberDrawDelayed).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('dispatches SUN_WINNING_PREMIUM on Sunday 15:00 when enabled', async () => {

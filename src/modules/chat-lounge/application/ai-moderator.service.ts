@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../../generated/prisma/client';
 import {
   ChatLoungeSummaryFailedRoom,
@@ -12,7 +13,10 @@ import {
   MentionedNumberSummaryItem,
   StructuredAiSummaryContent,
 } from '../infrastructure/llm-summarizer.port';
-import { LoungeRedisService } from '../infrastructure/lounge-redis.service';
+import {
+  DailySummaryJobState,
+  LoungeRedisService,
+} from '../infrastructure/lounge-redis.service';
 import { LoungeGateway } from '../presentation/lounge.gateway';
 import { NumberMentionAggregatorService } from './number-mention-aggregator.service';
 
@@ -57,6 +61,29 @@ export interface DailyRoomSummariesRunResult {
   summaryIds: string[];
   failedRooms: ChatLoungeSummaryFailedRoom[];
 }
+
+export interface DailySummaryProgressUpdate {
+  totalRooms: number;
+  completedRooms: number;
+  processedRooms: number;
+  skippedRooms: number;
+  summaryIds: string[];
+  failedRooms: ChatLoungeSummaryFailedRoom[];
+  round: number;
+}
+
+export interface RunDailyRoomSummariesOptions {
+  skipExistingRooms?: boolean;
+  onProgress?: (progress: DailySummaryProgressUpdate) => Promise<void> | void;
+}
+
+export interface TriggerDailySummaryAsyncResult extends DailySummaryJobState {
+  alreadyRunning: boolean;
+}
+
+const DAILY_JOB_LOCK_TTL_MS = 35 * 60 * 1000; // 35 minutes (30m room cap + 5m buffer)
+const DAILY_JOB_STALLED_MS = 35 * 60 * 1000;
+const DAILY_JOB_STATE_TTL_SEC = 3 * 60 * 60; // 3 hours
 
 const SAFETY_PROHIBITED_PATTERNS: ReadonlyArray<{
   pattern: RegExp;
@@ -120,10 +147,192 @@ export class AiModeratorService {
     return { safe: true };
   }
 
+  async triggerManualDailySummaryAsync(
+    targetDate?: string,
+    roomId?: string,
+  ): Promise<TriggerDailySummaryAsyncResult> {
+    const summaryDate =
+      targetDate?.trim() || this.getKstYesterdayDateString(new Date());
+    const normalizedRoomId = roomId?.trim() || null;
+    const lockScope = `${summaryDate}:${normalizedRoomId ?? 'all'}`;
+    const jobId = randomUUID();
+
+    let lockResult = await this.loungeRedis.acquireAiJobLock(
+      lockScope,
+      jobId,
+      DAILY_JOB_LOCK_TTL_MS,
+    );
+
+    if (!lockResult.acquired && lockResult.existingJobId) {
+      const existing = await this.getDailySummaryJob(lockResult.existingJobId);
+      if (existing && existing.status === 'RUNNING') {
+        return {
+          ...existing,
+          alreadyRunning: true,
+        };
+      }
+      // Existing job is finished, missing, or stalled -> reclaim lock
+      lockResult = await this.loungeRedis.acquireAiJobLock(
+        lockScope,
+        jobId,
+        DAILY_JOB_LOCK_TTL_MS,
+        true,
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const initialState: DailySummaryJobState = {
+      jobId,
+      summaryDate,
+      roomId: normalizedRoomId,
+      round: null,
+      status: 'RUNNING',
+      totalRooms: 0,
+      completedRooms: 0,
+      processedRooms: 0,
+      skippedRooms: 0,
+      summaryIds: [],
+      failedRooms: [],
+      startedAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    await this.loungeRedis.setAiJobState(initialState, DAILY_JOB_STATE_TTL_SEC);
+
+    void this.executeDailySummaryJob(initialState, lockScope);
+
+    return {
+      ...initialState,
+      alreadyRunning: false,
+    };
+  }
+
+  async getDailySummaryJob(
+    jobId: string,
+  ): Promise<DailySummaryJobState | null> {
+    const job = await this.loungeRedis.getAiJobState(jobId);
+    if (!job) {
+      return null;
+    }
+    return this.resolveStalledJobIfNeeded(job);
+  }
+
+  async getLatestDailySummaryJob(): Promise<DailySummaryJobState | null> {
+    const job = await this.loungeRedis.getLatestAiJobState();
+    if (!job) {
+      return null;
+    }
+    return this.resolveStalledJobIfNeeded(job);
+  }
+
+  private async resolveStalledJobIfNeeded(
+    job: DailySummaryJobState,
+  ): Promise<DailySummaryJobState> {
+    if (job.status !== 'RUNNING') {
+      return job;
+    }
+    const updatedMs = Date.parse(job.updatedAt);
+    if (
+      Number.isFinite(updatedMs) &&
+      Date.now() - updatedMs > DAILY_JOB_STALLED_MS
+    ) {
+      const nowIso = new Date().toISOString();
+      const stalled: DailySummaryJobState = {
+        ...job,
+        status: 'FAILED',
+        error:
+          '작업 상태가 35분 이상 갱신되지 않아 중단된 것으로 처리되었습니다 (서버 재시작 또는 타임아웃).',
+        updatedAt: nowIso,
+        finishedAt: nowIso,
+      };
+      await this.loungeRedis.setAiJobState(stalled, DAILY_JOB_STATE_TTL_SEC);
+      return stalled;
+    }
+    return job;
+  }
+
+  private async executeDailySummaryJob(
+    initialState: DailySummaryJobState,
+    lockScope: string,
+  ): Promise<void> {
+    let latestState: DailySummaryJobState = { ...initialState };
+    try {
+      const result = await this.runDailyRoomSummaries(
+        initialState.summaryDate,
+        initialState.roomId ?? undefined,
+        true,
+        {
+          skipExistingRooms: !initialState.roomId,
+          onProgress: async (progress) => {
+            latestState = {
+              ...latestState,
+              round: progress.round,
+              totalRooms: progress.totalRooms,
+              completedRooms: progress.completedRooms,
+              processedRooms: progress.processedRooms,
+              skippedRooms: progress.skippedRooms,
+              summaryIds: [...progress.summaryIds],
+              failedRooms: [...progress.failedRooms],
+              updatedAt: new Date().toISOString(),
+            };
+            await Promise.all([
+              this.loungeRedis.setAiJobState(
+                latestState,
+                DAILY_JOB_STATE_TTL_SEC,
+              ),
+              this.loungeRedis.refreshAiJobLock(
+                lockScope,
+                initialState.jobId,
+                DAILY_JOB_LOCK_TTL_MS,
+              ),
+            ]);
+          },
+        },
+      );
+
+      const finishedIso = new Date().toISOString();
+      latestState = {
+        ...latestState,
+        round: result.round,
+        processedRooms: result.processedRooms,
+        skippedRooms: result.skippedRooms,
+        summaryIds: result.summaryIds,
+        failedRooms: result.failedRooms,
+        status: 'COMPLETED',
+        updatedAt: finishedIso,
+        finishedAt: finishedIso,
+      };
+      await this.loungeRedis.setAiJobState(
+        latestState,
+        DAILY_JOB_STATE_TTL_SEC,
+      );
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Manual daily summary background job ${initialState.jobId} failed: ${errMsg}`,
+      );
+      const finishedIso = new Date().toISOString();
+      latestState = {
+        ...latestState,
+        status: 'FAILED',
+        error: errMsg.slice(0, 240),
+        updatedAt: finishedIso,
+        finishedAt: finishedIso,
+      };
+      await this.loungeRedis.setAiJobState(
+        latestState,
+        DAILY_JOB_STATE_TTL_SEC,
+      );
+    } finally {
+      await this.loungeRedis.releaseAiJobLock(lockScope, initialState.jobId);
+    }
+  }
+
   async runDailyRoomSummaries(
     targetDate?: string,
     forceRoomId?: string,
     skipLock = false,
+    options?: RunDailyRoomSummariesOptions,
   ): Promise<DailyRoomSummariesRunResult> {
     const summaryDate = targetDate ?? this.getKstDateString(new Date());
     const round = await this.getCurrentRound();
@@ -167,9 +376,47 @@ export class AiModeratorService {
     let skippedRooms = 0;
     const summaryIds: string[] = [];
     const failedRooms: ChatLoungeSummaryFailedRoom[] = [];
+    const skipExistingRooms = Boolean(
+      options?.skipExistingRooms && !forceRoomId,
+    );
+
+    const notifyProgress = async (completedRooms: number) => {
+      if (!options?.onProgress) return;
+      await options.onProgress({
+        totalRooms: rooms.length,
+        completedRooms,
+        processedRooms,
+        skippedRooms,
+        summaryIds,
+        failedRooms,
+        round,
+      });
+    };
+
+    await notifyProgress(0);
 
     for (let i = 0; i < rooms.length; i++) {
       const room = rooms[i];
+
+      if (skipExistingRooms) {
+        const existingSummary = await prisma.chatAiSummary.findFirst({
+          where: {
+            scope: 'ROOM_DAILY',
+            roomId: room.id,
+            summaryDate,
+          },
+          select: { id: true, title: true },
+        });
+
+        if (existingSummary && existingSummary.title.trim().length > 0) {
+          skippedRooms += 1;
+          this.logger.log(
+            `Skipping room ${room.id} (${room.title}) for ${summaryDate}: existing ROOM_DAILY summary (${existingSummary.id}) already present`,
+          );
+          await notifyProgress(i + 1);
+          continue;
+        }
+      }
 
       const messages = await prisma.chatMessage.findMany({
         where: {
@@ -197,6 +444,7 @@ export class AiModeratorService {
         this.logger.debug(
           `Skipping room ${room.id} (${room.title}): ${messages.length} < minSummaryMessages(${config.minSummaryMessages})`,
         );
+        await notifyProgress(i + 1);
         continue;
       }
 
@@ -232,6 +480,7 @@ export class AiModeratorService {
           this.logger.log(
             `Skipping room ${room.id} (${room.title}) for ${summaryDate}: no topic-relevant discussion (${summaryOutput.relevanceReason ?? 'gate=false'})`,
           );
+          await notifyProgress(i + 1);
           if (i < rooms.length - 1 && this.throttleMs > 0) {
             await this.sleep(this.throttleMs);
           }
@@ -303,6 +552,8 @@ export class AiModeratorService {
           error: errMsg.slice(0, 240),
         });
       }
+
+      await notifyProgress(i + 1);
 
       if (i < rooms.length - 1 && this.throttleMs > 0) {
         await this.sleep(this.throttleMs);
@@ -627,6 +878,11 @@ export class AiModeratorService {
       thinkingLevel: config?.thinkingLevel ?? 'low',
       systemPromptOverride: config?.systemPromptOverride ?? null,
     };
+  }
+
+  getKstYesterdayDateString(now = new Date()): string {
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    return this.getKstDateString(yesterday);
   }
 
   private getKstDateString(date: Date): string {
