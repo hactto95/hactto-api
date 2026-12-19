@@ -228,6 +228,18 @@ export class TriggerDailySummaryDto {
   @IsString()
   @IsNotEmpty()
   roomId?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-12-18',
+    description:
+      '대상 날짜 (YYYY-MM-DD, KST 기준). 미입력 시 전날(어제 KST) 적용',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'targetDate는 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  targetDate?: string;
 }
 
 export class TriggerWeeklyBriefingDto {

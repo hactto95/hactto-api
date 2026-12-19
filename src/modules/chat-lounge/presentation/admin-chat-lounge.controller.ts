@@ -5,6 +5,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   NotFoundException,
   Param,
   Patch,
@@ -642,14 +644,33 @@ export class AdminChatLoungeController {
     return updated;
   }
 
-  @ApiOperation({ summary: '[Admin] AI 일일 채팅방 요약 수동 실행' })
+  @ApiOperation({
+    summary:
+      '[Admin] AI 일일 채팅방 요약 수동 실행 (비동기 백그라운드, 기본값 전날 KST)',
+  })
   @Post('ai/trigger-daily')
+  @HttpCode(HttpStatus.ACCEPTED)
   async triggerDailySummary(@Body() dto?: TriggerDailySummaryDto) {
-    return this.aiModeratorService.runDailyRoomSummaries(
-      undefined,
+    return this.aiModeratorService.triggerManualDailySummaryAsync(
+      dto?.targetDate,
       dto?.roomId,
-      true,
     );
+  }
+
+  @ApiOperation({ summary: '[Admin] 최근 AI 일일 요약 비동기 실행 상태 조회' })
+  @Get('ai/jobs/latest')
+  async getLatestDailySummaryJob() {
+    return this.aiModeratorService.getLatestDailySummaryJob();
+  }
+
+  @ApiOperation({ summary: '[Admin] AI 일일 요약 비동기 실행 상태 조회' })
+  @Get('ai/jobs/:jobId')
+  async getDailySummaryJob(@Param('jobId') jobId: string) {
+    const job = await this.aiModeratorService.getDailySummaryJob(jobId);
+    if (!job) {
+      throw new NotFoundException('요약 실행 작업을 찾을 수 없습니다.');
+    }
+    return job;
   }
 
   @ApiOperation({ summary: '[Admin] AI 주간 전체 브리핑 수동 실행' })

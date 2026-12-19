@@ -9,6 +9,7 @@ import { AnalyzeCommand } from '../../modules/lottery-analysis/application/comma
 import { PublishAiWeeklyBriefingCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-weekly-briefing.command';
 import { PublishAiQuantAnalysisCommand } from '../../modules/lottery-analysis/application/commands/publish-ai-quant-analysis.command';
 import { GenerateShortsJobCommand } from '../../modules/youtube-shorts/application/commands/generate-shorts-job.command';
+import { drawDateToEpisode } from '../../modules/youtube-shorts/domain/services/weather-similarity.service';
 import { KmaWeatherService } from '../../modules/youtube-shorts/infrastructure/services/kma-weather.service';
 import { SlackNotifierService } from '../services/slack-notifier.service';
 import { ShortsDayType, ShortsJobStatus } from '../../generated/prisma/client';
@@ -118,6 +119,32 @@ export class TaskService {
     let lastKnownEpisode = 0;
 
     try {
+      const todayKstDate = this.getTodayKstDateString();
+      const expectedTodayEpisode = drawDateToEpisode(todayKstDate);
+      if (expectedTodayEpisode !== null) {
+        try {
+          const latestDrawn = await prisma.winningNumber?.findFirst({
+            where: { isDrawn: true },
+            orderBy: { episode: 'desc' },
+            select: { episode: true },
+          });
+          if (latestDrawn) {
+            lastKnownEpisode = latestDrawn.episode;
+          }
+          if (latestDrawn && latestDrawn.episode >= expectedTodayEpisode) {
+            this.logger.log(
+              `Episode ${expectedTodayEpisode} (${todayKstDate}) is already drawn in DB (latest: ${latestDrawn.episode}). Skipping ${phase} fetch cycle.`,
+            );
+            await this.systemStatusService.setAnalysisStatus(false);
+            return;
+          }
+        } catch (checkError) {
+          this.logger.warn(
+            `Failed to pre-check latest drawn episode before ${phase} cycle: ${checkError instanceof Error ? checkError.message : String(checkError)}`,
+          );
+        }
+      }
+
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
           if (updateProgress) {
@@ -223,6 +250,14 @@ export class TaskService {
     } finally {
       this.isFetchingWinningNumbers = false;
     }
+  }
+
+  private getTodayKstDateString(now = new Date()): string {
+    const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+    const year = kst.getUTCFullYear();
+    const month = String(kst.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(kst.getUTCDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   }
 
   private async triggerSaturdayUserWinnersShorts(episode: number) {
