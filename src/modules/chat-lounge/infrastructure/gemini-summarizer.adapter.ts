@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import type { ClientRequest } from 'node:http';
+import * as https from 'node:https';
 import {
   ILlmSummarizerPort,
   StructuredAiSummaryContent,
@@ -12,6 +14,24 @@ import {
 
 export const DEFAULT_AI_SUMMARY_DISCLAIMER =
   'AI 요약은 커뮤니티 토론 정리이며 당첨을 보장하지 않습니다.';
+
+export const DEFAULT_GEMINI_SUMMARY_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
+
+export class GeminiTimeoutError extends Error {
+  constructor(
+    public readonly model: string,
+    public readonly timeoutMs: number,
+  ) {
+    super(`Gemini API request timed out after ${timeoutMs}ms (${model})`);
+    this.name = 'GeminiTimeoutError';
+  }
+}
+
+interface HttpJsonResponse {
+  ok: boolean;
+  status: number;
+  bodyText: string;
+}
 
 interface GeminiCandidatePart {
   text?: string;
@@ -32,10 +52,32 @@ interface GeminiResponsePayload {
 }
 
 @Injectable()
-export class GeminiSummarizerAdapter implements ILlmSummarizerPort {
+export class GeminiSummarizerAdapter
+  implements ILlmSummarizerPort, OnModuleDestroy
+{
   private readonly logger = new Logger(GeminiSummarizerAdapter.name);
   private readonly retryDelaysMs =
     process.env.NODE_ENV === 'test' ? [0, 0] : [1000, 3000];
+  private readonly activeRequests = new Set<ClientRequest>();
+
+  onModuleDestroy(): void {
+    for (const req of this.activeRequests) {
+      req.destroy(new Error('Application shutting down'));
+    }
+    this.activeRequests.clear();
+  }
+
+  getTimeoutMs(): number {
+    const raw = process.env.GEMINI_SUMMARY_TIMEOUT_MS?.trim();
+    if (!raw) {
+      return DEFAULT_GEMINI_SUMMARY_TIMEOUT_MS;
+    }
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.floor(parsed);
+    }
+    return DEFAULT_GEMINI_SUMMARY_TIMEOUT_MS;
+  }
 
   async summarize(input: SummarizeInput): Promise<SummarizeOutput> {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -52,6 +94,7 @@ export class GeminiSummarizerAdapter implements ILlmSummarizerPort {
 
     const systemInstruction = this.buildSystemPrompt(input);
     const userPrompt = this.buildUserPrompt(input);
+    const startedAt = Date.now();
 
     const response = await this.callGeminiWithRetry(
       model,
@@ -61,8 +104,17 @@ export class GeminiSummarizerAdapter implements ILlmSummarizerPort {
       input.thinkingLevel,
     );
 
-    const data = (await response.json()) as GeminiResponsePayload;
-    const rawText = this.extractTextFromCandidate(data?.candidates?.[0]);
+    const data = JSON.parse(response.bodyText) as GeminiResponsePayload;
+    const candidate = data?.candidates?.[0];
+    const finishReason = candidate?.finishReason;
+
+    if (finishReason === 'MAX_TOKENS') {
+      throw new Error(
+        `Gemini API response truncated (finishReason=MAX_TOKENS, model=${model})`,
+      );
+    }
+
+    const rawText = this.extractTextFromCandidate(candidate);
 
     if (!rawText) {
       throw new Error(`Gemini API returned empty summary text (${model})`);
@@ -71,6 +123,11 @@ export class GeminiSummarizerAdapter implements ILlmSummarizerPort {
     const parsed = this.parseSummaryJson(rawText, input);
     const promptTokens = data?.usageMetadata?.promptTokenCount ?? 0;
     const completionTokens = data?.usageMetadata?.candidatesTokenCount ?? 0;
+    const durationMs = Date.now() - startedAt;
+
+    this.logger.log(
+      `Gemini summary completed (scope=${input.scope}, room=${input.roomSlug ?? 'global'}, model=${model}, messages=${input.messages?.length ?? 0}, durationMs=${durationMs}, promptTokens=${promptTokens}, completionTokens=${completionTokens}, finishReason=${finishReason ?? 'UNKNOWN'})`,
+    );
 
     return {
       hasRelevantDiscussion: parsed.hasRelevantDiscussion,
@@ -262,6 +319,93 @@ export class GeminiSummarizerAdapter implements ILlmSummarizerPort {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  protected postJson(
+    url: string,
+    body: string,
+    model: string,
+    timeoutMs: number,
+  ): Promise<HttpJsonResponse> {
+    return new Promise((resolve, reject) => {
+      const parsedUrl = new URL(url);
+      const bodyBuffer = Buffer.from(body, 'utf8');
+      let settled = false;
+
+      const finishResolve = (res: HttpJsonResponse) => {
+        if (settled) return;
+        settled = true;
+        resolve(res);
+      };
+
+      const finishReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      const req = https.request(
+        {
+          protocol: parsedUrl.protocol,
+          hostname: parsedUrl.hostname,
+          port: parsedUrl.port ? Number(parsedUrl.port) : 443,
+          path: `${parsedUrl.pathname}${parsedUrl.search}`,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': bodyBuffer.byteLength,
+            'Accept-Encoding': 'identity',
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer | string) => {
+            chunks.push(
+              typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk,
+            );
+          });
+          res.on('end', () => {
+            const status = res.statusCode ?? 0;
+            const bodyText = Buffer.concat(chunks).toString('utf8');
+            finishResolve({
+              ok: status >= 200 && status < 300,
+              status,
+              bodyText,
+            });
+          });
+          res.on('error', (err) => {
+            finishReject(err);
+          });
+        },
+      );
+
+      this.activeRequests.add(req);
+      req.on('close', () => {
+        this.activeRequests.delete(req);
+      });
+
+      req.on('socket', (socket) => {
+        socket.setKeepAlive(true, 30_000);
+      });
+
+      const timer = setTimeout(() => {
+        const timeoutErr = new GeminiTimeoutError(model, timeoutMs);
+        req.destroy(timeoutErr);
+        finishReject(timeoutErr);
+      }, timeoutMs);
+
+      req.on('close', () => {
+        clearTimeout(timer);
+      });
+
+      req.on('error', (err) => {
+        clearTimeout(timer);
+        finishReject(err);
+      });
+
+      req.write(bodyBuffer);
+      req.end();
+    });
+  }
+
   private async callGeminiWithRetry(
     model: string,
     apiKey: string,
@@ -269,7 +413,7 @@ export class GeminiSummarizerAdapter implements ILlmSummarizerPort {
     userPrompt: string,
     thinkingLevel?: string,
     maxAttempts = 3,
-  ): Promise<Response> {
+  ): Promise<HttpJsonResponse> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
     const body = JSON.stringify({
       systemInstruction: {
@@ -284,22 +428,18 @@ export class GeminiSummarizerAdapter implements ILlmSummarizerPort {
       generationConfig: this.buildGenerationConfig(model, thinkingLevel),
     });
 
+    const timeoutMs = this.getTimeoutMs();
     let lastError = 'Unknown error';
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-          signal: AbortSignal.timeout(300_000),
-        });
+        const response = await this.postJson(url, body, model, timeoutMs);
 
         if (response.ok) {
           return response;
         }
 
-        const errText = await response.text().catch(() => '');
+        const errText = response.bodyText || '';
         lastError = `HTTP ${response.status}${errText ? ` - ${errText}` : ''}`;
 
         if (!this.isRetryableStatus(response.status)) {
@@ -310,6 +450,12 @@ export class GeminiSummarizerAdapter implements ILlmSummarizerPort {
           `Gemini summarizer retryable response (${model}, attempt ${attempt}/${maxAttempts}): ${lastError}`,
         );
       } catch (err: unknown) {
+        if (err instanceof GeminiTimeoutError) {
+          this.logger.error(
+            `Gemini summarizer timed out without retry (${model}, timeoutMs=${timeoutMs}): ${err.message}`,
+          );
+          throw err;
+        }
         if (
           err instanceof Error &&
           err.message.startsWith('Gemini API error')

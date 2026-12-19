@@ -6,6 +6,33 @@ export interface RateLimitResult {
   retryAfterSec: number;
 }
 
+export type DailySummaryJobStatus = 'RUNNING' | 'COMPLETED' | 'FAILED';
+
+export interface DailySummaryJobFailedRoom {
+  roomId: string;
+  roomTitle: string;
+  roomSlug: string;
+  error: string;
+}
+
+export interface DailySummaryJobState {
+  jobId: string;
+  summaryDate: string;
+  roomId: string | null;
+  round: number | null;
+  status: DailySummaryJobStatus;
+  totalRooms: number;
+  completedRooms: number;
+  processedRooms: number;
+  skippedRooms: number;
+  summaryIds: string[];
+  failedRooms: DailySummaryJobFailedRoom[];
+  error?: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+}
+
 @Injectable()
 export class LoungeRedisService {
   private readonly logger = new Logger(LoungeRedisService.name);
@@ -14,6 +41,9 @@ export class LoungeRedisService {
   private static readonly ROOM_ONLINE_SUFFIX = ':online';
   private static readonly RATE_LIMIT_PREFIX = 'lounge:rate:';
   private static readonly CRON_LOCK_PREFIX = 'lounge:cron:lock:';
+  private static readonly AI_JOB_PREFIX = 'lounge:ai-job:';
+  private static readonly AI_JOB_LATEST_KEY = 'lounge:ai-job:latest';
+  private static readonly AI_JOB_LOCK_PREFIX = 'lounge:ai-job:lock:';
   private static readonly BANNED_KEYWORDS_KEY = 'lounge:banned-keywords';
   private static readonly RATE_LIMIT_COOLDOWN_SEC = 10;
 
@@ -223,6 +253,129 @@ export class LoungeRedisService {
       this.logger.warn(
         `Redis deleteBannedKeywordsCache failed: ${error instanceof Error ? error.message : String(error)}`,
       );
+    }
+  }
+
+  async acquireAiJobLock(
+    lockScope: string,
+    jobId: string,
+    ttlMs = 35 * 60 * 1000,
+    forceOverwrite = false,
+  ): Promise<{ acquired: boolean; existingJobId: string | null }> {
+    const lockKey = `${LoungeRedisService.AI_JOB_LOCK_PREFIX}${lockScope}`;
+    try {
+      const client = this.redisService.getClient();
+      if (forceOverwrite) {
+        await client.set(lockKey, jobId, 'PX', ttlMs);
+        return { acquired: true, existingJobId: null };
+      }
+
+      const result = await client.set(lockKey, jobId, 'PX', ttlMs, 'NX');
+      if (result === 'OK') {
+        return { acquired: true, existingJobId: null };
+      }
+
+      const existingJobId = await client.get(lockKey);
+      return { acquired: false, existingJobId };
+    } catch (error) {
+      this.logger.warn(
+        `Redis acquireAiJobLock failed for ${lockScope}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      // Fail-open so manual recovery is never blocked by transient Redis errors
+      return { acquired: true, existingJobId: null };
+    }
+  }
+
+  async refreshAiJobLock(
+    lockScope: string,
+    jobId: string,
+    ttlMs = 35 * 60 * 1000,
+  ): Promise<void> {
+    const lockKey = `${LoungeRedisService.AI_JOB_LOCK_PREFIX}${lockScope}`;
+    try {
+      const client = this.redisService.getClient();
+      const current = await client.get(lockKey);
+      if (current === jobId) {
+        await client.pexpire(lockKey, ttlMs);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Redis refreshAiJobLock failed for ${lockScope}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async releaseAiJobLock(lockScope: string, jobId: string): Promise<void> {
+    const lockKey = `${LoungeRedisService.AI_JOB_LOCK_PREFIX}${lockScope}`;
+    try {
+      const client = this.redisService.getClient();
+      const current = await client.get(lockKey);
+      if (current === jobId) {
+        await client.del(lockKey);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Redis releaseAiJobLock failed for ${lockScope}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async setAiJobState(
+    state: DailySummaryJobState,
+    ttlSec = 10_800,
+  ): Promise<void> {
+    const jobKey = `${LoungeRedisService.AI_JOB_PREFIX}${state.jobId}`;
+    const serialized = JSON.stringify(state);
+    try {
+      const client = this.redisService.getClient();
+      await Promise.all([
+        client.set(jobKey, serialized, 'EX', ttlSec),
+        client.set(
+          LoungeRedisService.AI_JOB_LATEST_KEY,
+          state.jobId,
+          'EX',
+          ttlSec,
+        ),
+      ]);
+    } catch (error) {
+      this.logger.warn(
+        `Redis setAiJobState failed for job=${state.jobId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async getAiJobState(jobId: string): Promise<DailySummaryJobState | null> {
+    const jobKey = `${LoungeRedisService.AI_JOB_PREFIX}${jobId}`;
+    try {
+      const client = this.redisService.getClient();
+      const raw = await client.get(jobKey);
+      if (!raw) {
+        return null;
+      }
+      return JSON.parse(raw) as DailySummaryJobState;
+    } catch (error) {
+      this.logger.warn(
+        `Redis getAiJobState failed for job=${jobId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  async getLatestAiJobState(): Promise<DailySummaryJobState | null> {
+    try {
+      const client = this.redisService.getClient();
+      const latestJobId = await client.get(
+        LoungeRedisService.AI_JOB_LATEST_KEY,
+      );
+      if (!latestJobId) {
+        return null;
+      }
+      return this.getAiJobState(latestJobId);
+    } catch (error) {
+      this.logger.warn(
+        `Redis getLatestAiJobState failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
     }
   }
 }
