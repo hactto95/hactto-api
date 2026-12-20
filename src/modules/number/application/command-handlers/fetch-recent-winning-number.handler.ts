@@ -34,6 +34,15 @@ export class FetchRecentWinningNumberHandler implements ICommandHandler<FetchRec
     const latestDrawnEpisode = latestDrawn ? latestDrawn.episode : 0;
 
     if (data.episode <= latestDrawnEpisode) {
+      if (
+        latestDrawn &&
+        data.episode === latestDrawn.episode &&
+        data.prizeInfo &&
+        !latestDrawn.prizeInfo
+      ) {
+        latestDrawn.updatePrizeInfo(data.prizeInfo);
+        await this.winningNumberRepository.upsert(latestDrawn);
+      }
       // The API is still returning the old episode, we must wait for the new drawing to be published
       return { status: 'waiting_new_episode', episode: data.episode };
     }
@@ -42,7 +51,7 @@ export class FetchRecentWinningNumberHandler implements ICommandHandler<FetchRec
       await this.winningNumberRepository.findByEpisode(data.episode),
     );
     if (!winningNumber.isDrawn) {
-      winningNumber.draw(data.numbers);
+      winningNumber.draw(data.numbers, data.prizeInfo ?? null);
       await this.winningNumberRepository.upsert(winningNumber);
       await this.winningNumberRepository.upsert(
         WinningNumberDrawer.drawPlaceholder(data.episode + 1),
@@ -50,6 +59,11 @@ export class FetchRecentWinningNumberHandler implements ICommandHandler<FetchRec
 
       winningNumber.commit();
       return { status: 'success', episode: data.episode };
+    }
+
+    if (data.prizeInfo && !winningNumber.prizeInfo) {
+      winningNumber.updatePrizeInfo(data.prizeInfo);
+      await this.winningNumberRepository.upsert(winningNumber);
     }
 
     return { status: 'already_drawn', episode: data.episode };

@@ -24,6 +24,7 @@ const ALLOWED_TAGS = new Set([
   'th',
   'td',
   'span',
+  'div',
   'h2',
   'h3',
 ]);
@@ -79,7 +80,224 @@ const ALLOWED_BG = new Set([
 ]);
 const ALLOWED_SIZES = new Set(['sm', 'md', 'lg', 'xl']);
 
+const ALLOWED_WIDGET_TYPES = new Set([
+  'lotto-slip',
+  'formula-inline',
+  'formula-card',
+  'roi-summary',
+]);
+
+const ALLOWED_WIDGET_PARTS = new Set([
+  'header',
+  'title',
+  'badge',
+  'meta',
+  'body',
+  'row',
+  'slot',
+  'mode',
+  'balls',
+  'expr',
+  'result',
+  'kpis',
+  'kpi',
+  'kpi-label',
+  'kpi-value',
+  'table',
+  'note',
+]);
+
+const ALLOWED_LOTTO_BALL_BANDS = new Set([
+  '1-10',
+  '11-20',
+  '21-30',
+  '31-40',
+  '41-45',
+]);
+
+const ALLOWED_ROI_SIGNS = new Set(['pos', 'neg', 'zero']);
+const ALLOWED_SLOTS = new Set(['A', 'B', 'C', 'D', 'E']);
+const ALLOWED_MODES = new Set(['manual', 'semi', 'auto']);
+const ALLOWED_FORMULA_FORMATS = new Set(['number', 'krw', 'percent']);
+const ALLOWED_PRIZE_SOURCES = new Set(['actual', 'custom', 'default']);
+const MAX_WIDGET_PAYLOAD_LENGTH = 8192;
+
 const POSITIVE_INT_REGEX = /^[1-9]\d*$/;
+
+function sanitizeWidgetPayload(
+  widgetType: string,
+  rawPayload: string | undefined,
+): string | null {
+  if (!rawPayload || rawPayload.length > MAX_WIDGET_PAYLOAD_LENGTH) {
+    return null;
+  }
+  let parsed: any;
+  try {
+    parsed = JSON.parse(rawPayload);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+
+  if (widgetType === 'lotto-slip') {
+    const games = parsed.games;
+    if (!Array.isArray(games) || games.length < 1 || games.length > 5) {
+      return null;
+    }
+    const cleanGames: Array<{
+      slot: string;
+      mode: string;
+      numbers: number[];
+    }> = [];
+    for (const g of games) {
+      if (!g || typeof g !== 'object') return null;
+      if (!ALLOWED_SLOTS.has(g.slot) || !ALLOWED_MODES.has(g.mode)) return null;
+      if (!Array.isArray(g.numbers) || g.numbers.length !== 6) return null;
+      const numSet = new Set<number>();
+      for (const n of g.numbers) {
+        if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 45) {
+          return null;
+        }
+        numSet.add(n);
+      }
+      if (numSet.size !== 6) return null;
+      cleanGames.push({
+        slot: g.slot,
+        mode: g.mode,
+        numbers: Array.from(numSet).sort((a, b) => a - b),
+      });
+    }
+    const episode =
+      parsed.episode === null || parsed.episode === undefined
+        ? null
+        : Number.isInteger(parsed.episode) &&
+            parsed.episode >= 1 &&
+            parsed.episode <= 99999
+          ? parsed.episode
+          : null;
+    const memo =
+      typeof parsed.memo === 'string' ? parsed.memo.trim().slice(0, 60) : '';
+    return JSON.stringify({ episode, memo, games: cleanGames });
+  }
+
+  if (widgetType === 'formula-inline' || widgetType === 'formula-card') {
+    const expression =
+      typeof parsed.expression === 'string'
+        ? parsed.expression.trim().slice(0, 120)
+        : '';
+    if (!expression) return null;
+    if (typeof parsed.result !== 'number' || !Number.isFinite(parsed.result)) {
+      return null;
+    }
+    const format = ALLOWED_FORMULA_FORMATS.has(parsed.format)
+      ? parsed.format
+      : 'number';
+    const display = widgetType === 'formula-inline' ? 'inline' : 'card';
+    const label =
+      typeof parsed.label === 'string' ? parsed.label.trim().slice(0, 60) : '';
+    return JSON.stringify({
+      label,
+      expression,
+      result: parsed.result,
+      format,
+      display,
+    });
+  }
+
+  if (widgetType === 'roi-summary') {
+    const rows = parsed.rows;
+    if (!Array.isArray(rows) || rows.length < 1 || rows.length > 20) {
+      return null;
+    }
+    const cleanRows: Array<{
+      episode: number | null;
+      games: number;
+      wins: number[];
+      prizeSource: string;
+      rankAmounts: number[];
+    }> = [];
+    for (const r of rows) {
+      if (!r || typeof r !== 'object') return null;
+      if (
+        typeof r.games !== 'number' ||
+        !Number.isInteger(r.games) ||
+        r.games < 1 ||
+        r.games > 100000
+      ) {
+        return null;
+      }
+      if (!Array.isArray(r.wins) || r.wins.length !== 5) return null;
+      const cleanWins: number[] = [];
+      for (const w of r.wins) {
+        if (
+          typeof w !== 'number' ||
+          !Number.isInteger(w) ||
+          w < 0 ||
+          w > 100000
+        ) {
+          return null;
+        }
+        cleanWins.push(w);
+      }
+      if (!Array.isArray(r.rankAmounts) || r.rankAmounts.length !== 5) {
+        return null;
+      }
+      const cleanAmounts: number[] = [];
+      for (const a of r.rankAmounts) {
+        if (typeof a !== 'number' || !Number.isFinite(a) || a < 0) {
+          return null;
+        }
+        cleanAmounts.push(Math.trunc(a));
+      }
+      const episode =
+        r.episode === null || r.episode === undefined
+          ? null
+          : Number.isInteger(r.episode) && r.episode >= 1 && r.episode <= 99999
+            ? r.episode
+            : null;
+      const prizeSource = ALLOWED_PRIZE_SOURCES.has(r.prizeSource)
+        ? r.prizeSource
+        : 'default';
+      cleanRows.push({
+        episode,
+        games: r.games,
+        wins: cleanWins,
+        prizeSource,
+        rankAmounts: cleanAmounts,
+      });
+    }
+    const s = parsed.summary;
+    if (!s || typeof s !== 'object') return null;
+    const nums = [
+      s.totalGames,
+      s.totalCost,
+      s.totalPrize,
+      s.netProfit,
+      s.roiPercent,
+    ];
+    if (nums.some((n) => typeof n !== 'number' || !Number.isFinite(n))) {
+      return null;
+    }
+    const title =
+      typeof parsed.title === 'string' ? parsed.title.trim().slice(0, 80) : '';
+    return JSON.stringify({
+      title,
+      afterTax: Boolean(parsed.afterTax),
+      rows: cleanRows,
+      summary: {
+        totalGames: Math.trunc(s.totalGames),
+        totalCost: Math.trunc(s.totalCost),
+        totalPrize: Math.trunc(s.totalPrize),
+        netProfit: Math.trunc(s.netProfit),
+        roiPercent: Number(s.roiPercent.toFixed(2)),
+      },
+    });
+  }
+
+  return null;
+}
 
 function isSafeLinkUrl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -168,6 +386,41 @@ function sanitizeElementAttributes($: cheerio.CheerioAPI, el: Element): void {
       $el.attr('rowspan', rowspan);
     }
   }
+
+  if (tagName === 'div' || tagName === 'span') {
+    const widgetType = getAttr('data-board-widget')?.trim().toLowerCase();
+    if (widgetType) {
+      if (!ALLOWED_WIDGET_TYPES.has(widgetType)) {
+        $el.remove();
+        return;
+      }
+      const normalizedPayload = sanitizeWidgetPayload(
+        widgetType,
+        getAttr('data-widget-payload'),
+      );
+      if (!normalizedPayload) {
+        $el.remove();
+        return;
+      }
+      $el.attr('data-board-widget', widgetType);
+      $el.attr('data-widget-payload', normalizedPayload);
+    }
+
+    const widgetPart = getAttr('data-widget-part')?.trim().toLowerCase();
+    if (widgetPart && ALLOWED_WIDGET_PARTS.has(widgetPart)) {
+      $el.attr('data-widget-part', widgetPart);
+    }
+
+    const lottoBall = getAttr('data-lotto-ball')?.trim().toLowerCase();
+    if (lottoBall && ALLOWED_LOTTO_BALL_BANDS.has(lottoBall)) {
+      $el.attr('data-lotto-ball', lottoBall);
+    }
+
+    const roiSign = getAttr('data-roi-sign')?.trim().toLowerCase();
+    if (roiSign && ALLOWED_ROI_SIGNS.has(roiSign)) {
+      $el.attr('data-roi-sign', roiSign);
+    }
+  }
 }
 
 function sanitizeChildren($: cheerio.CheerioAPI, parent: AnyNode): void {
@@ -202,6 +455,16 @@ function sanitizeChildren($: cheerio.CheerioAPI, parent: AnyNode): void {
       if (!ALLOWED_TAGS.has(tagName)) {
         $(el).replaceWith($(el).contents());
         continue;
+      }
+
+      if (tagName === 'div') {
+        const hasWidgetAttr = Boolean(
+          el.attribs?.['data-board-widget'] || el.attribs?.['data-widget-part'],
+        );
+        if (!hasWidgetAttr) {
+          $(el).replaceWith($(el).contents());
+          continue;
+        }
       }
 
       sanitizeElementAttributes($, el);

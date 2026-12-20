@@ -27,15 +27,18 @@ export class GetLatestWinningNumberHandler implements IQueryHandler<GetLatestWin
     const cachedData = await this.redisService.get(cacheKey);
     if (cachedData) {
       const parsed = JSON.parse(cachedData);
-      const entity = new DomainWinningNumber(
-        parsed.episode,
-        parsed.numbers,
-        parsed.isDrawn,
-      );
-      if (parsed.analysis) {
-        entity.analysis = parsed.analysis;
+      if ('prizeInfo' in parsed) {
+        const entity = new DomainWinningNumber(
+          parsed.episode,
+          parsed.numbers,
+          parsed.isDrawn,
+          parsed.prizeInfo ?? null,
+        );
+        if (parsed.analysis) {
+          entity.analysis = parsed.analysis;
+        }
+        return entity;
       }
-      return entity;
     }
 
     const result = await this.repository.findLatestWithWinningNumber();
@@ -54,6 +57,7 @@ export class GetLatestWinningNumberHandler implements IQueryHandler<GetLatestWin
           episode: result.episode,
           numbers: result.getNumberArray(),
           isDrawn: result.isDrawn,
+          prizeInfo: result.prizeInfo ?? null,
           analysis: result.analysis,
         }),
         43200, // 12 hours

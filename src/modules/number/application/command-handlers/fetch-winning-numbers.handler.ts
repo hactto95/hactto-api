@@ -59,6 +59,7 @@ export class FetchWinningNumbersHandler implements ICommandHandler<FetchWinningN
         data.episode,
         data.numbers,
         true,
+        data.prizeInfo ?? null,
       );
       await this.winningNumberRepository.upsert(winningNumber);
       await this.redisService.del(`winning-number:episode:${data.episode}`);
@@ -92,7 +93,7 @@ export class FetchWinningNumbersHandler implements ICommandHandler<FetchWinningN
       await this.winningNumberRepository.findByEpisode(data.episode),
     );
     if (!winningNumber.isDrawn) {
-      winningNumber.draw(data.numbers);
+      winningNumber.draw(data.numbers, data.prizeInfo ?? null);
       await this.winningNumberRepository.upsert(winningNumber);
       await this.winningNumberRepository.upsert(
         WinningNumberDrawer.drawPlaceholder(data.episode + 1),
@@ -100,6 +101,11 @@ export class FetchWinningNumbersHandler implements ICommandHandler<FetchWinningN
 
       winningNumber.commit();
       return true;
+    }
+
+    if (data.prizeInfo && !winningNumber.prizeInfo) {
+      winningNumber.updatePrizeInfo(data.prizeInfo);
+      await this.winningNumberRepository.upsert(winningNumber);
     }
 
     // Ensure next episode placeholder exists even when latest episode was already upserted
