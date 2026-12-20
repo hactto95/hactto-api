@@ -48,6 +48,10 @@ describe('AiModeratorService', () => {
       | 'setAiJobState'
       | 'getAiJobState'
       | 'getLatestAiJobState'
+      | 'acquireRoomSummaryLock'
+      | 'releaseRoomSummaryLock'
+      | 'isRoomSummarySkipped'
+      | 'markRoomSummarySkipped'
     >
   >;
   let loungeGateway: jest.Mocked<
@@ -89,6 +93,10 @@ describe('AiModeratorService', () => {
       setAiJobState: jest.fn().mockResolvedValue(undefined),
       getAiJobState: jest.fn().mockResolvedValue(null),
       getLatestAiJobState: jest.fn().mockResolvedValue(null),
+      acquireRoomSummaryLock: jest.fn().mockResolvedValue(true),
+      releaseRoomSummaryLock: jest.fn().mockResolvedValue(undefined),
+      isRoomSummarySkipped: jest.fn().mockResolvedValue(false),
+      markRoomSummarySkipped: jest.fn().mockResolvedValue(undefined),
     };
     loungeGateway = {
       emitAiSummary: jest.fn(),

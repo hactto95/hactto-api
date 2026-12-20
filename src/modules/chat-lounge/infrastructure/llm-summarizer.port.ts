@@ -22,6 +22,7 @@ export interface DailySummaryReference {
 export interface SummarizeMessageInput {
   content: string;
   createdAt?: string;
+  messageType?: string;
 }
 
 export interface SummarizeInput {

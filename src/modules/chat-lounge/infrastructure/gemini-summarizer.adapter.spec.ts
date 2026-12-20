@@ -78,9 +78,9 @@ describe('GeminiSummarizerAdapter', () => {
     process.env = originalEnv;
   });
 
-  it('defaults timeout to 30 minutes and supports GEMINI_SUMMARY_TIMEOUT_MS override', () => {
+  it('defaults timeout to 80 seconds and supports GEMINI_SUMMARY_TIMEOUT_MS override', () => {
     expect(adapter.getTimeoutMs()).toBe(DEFAULT_GEMINI_SUMMARY_TIMEOUT_MS);
-    expect(adapter.getTimeoutMs()).toBe(30 * 60 * 1000);
+    expect(adapter.getTimeoutMs()).toBe(80 * 1000);
 
     process.env.GEMINI_SUMMARY_TIMEOUT_MS = '600000';
     expect(adapter.getTimeoutMs()).toBe(600_000);
@@ -91,11 +91,11 @@ describe('GeminiSummarizerAdapter', () => {
 
   it('does not retry when GeminiTimeoutError occurs', async () => {
     adapter.mockPostJson.mockRejectedValue(
-      new GeminiTimeoutError('gemini-4-hydrogen', 1_800_000),
+      new GeminiTimeoutError('gemini-4-hydrogen', 80_000),
     );
 
     await expect(adapter.summarize(baseInput)).rejects.toThrow(
-      'Gemini API request timed out after 1800000ms (gemini-4-hydrogen)',
+      'Gemini API request timed out after 80000ms (gemini-4-hydrogen)',
     );
     expect(adapter.mockPostJson).toHaveBeenCalledTimes(1);
   });
