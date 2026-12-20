@@ -200,6 +200,7 @@ describe('ChatMessageService', () => {
         nickname: '로또고수',
         avatarUrl: 'https://example.com/avatar.png',
         subscriptionPlan: 'MONTHLY',
+        equippedBadgeKey: null,
       });
     });
   });

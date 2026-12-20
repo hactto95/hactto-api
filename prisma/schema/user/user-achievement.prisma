@@ -1,0 +1,19 @@
+/**
+ * 사용자 업적 진행도 및 배지 획득 이력
+ */
+model UserAchievement {
+  id             Int       @id @default(autoincrement())
+  userId         String    @map("user_id") @db.VarChar(8)
+  achievementKey String    @map("achievement_key") @db.VarChar(50)
+  progress       Int       @default(0)
+  target         Int
+  unlockedAt     DateTime? @map("unlocked_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementKey])
+  @@index([userId, unlockedAt])
+  @@map("user_achievement")
+}

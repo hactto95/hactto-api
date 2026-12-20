@@ -1,0 +1,28 @@
+/**
+ * 주간 내 조합 포트폴리오 (이번 주 준비 조합 관리 및 토요일 자동 채점)
+ */
+model WeeklyPortfolioItem {
+  id            Int       @id @default(autoincrement())
+  userId        String    @map("user_id") @db.VarChar(8)
+  targetEpisode Int       @map("target_episode")
+  numbers       Json
+  comboKey      String    @map("combo_key") @db.VarChar(32)
+  source        String    @default("MANUAL") @db.VarChar(20)
+  algorithmKey  String?   @map("algorithm_key") @db.VarChar(60)
+  isPurchased   Boolean   @default(false) @map("is_purchased")
+  memo          String?   @db.VarChar(120)
+  matchedRank   Int?      @map("matched_rank")
+  matchedCount  Int?      @map("matched_count")
+  bonusMatched  Boolean?  @map("bonus_matched")
+  prizeAmount   Int?      @map("prize_amount")
+  scoredAt      DateTime? @map("scored_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, targetEpisode, comboKey])
+  @@index([userId, targetEpisode])
+  @@index([targetEpisode, scoredAt])
+  @@map("weekly_portfolio_item")
+}
