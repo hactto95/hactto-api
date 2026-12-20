@@ -1,4 +1,5 @@
 import { Exclude, Expose, Transform } from 'class-transformer';
+import { WinningNumberPrizeInfo } from '../../../domain/aggregates/winning-number.entity';
 
 @Exclude()
 export class WinningNumberShowResponseDto {
@@ -11,6 +12,9 @@ export class WinningNumberShowResponseDto {
 
   @Expose()
   isDrawn: boolean;
+
+  @Expose()
+  prizeInfo?: WinningNumberPrizeInfo | null;
 
   @Expose()
   analysis?: any;

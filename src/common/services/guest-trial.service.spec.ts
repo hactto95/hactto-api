@@ -20,7 +20,7 @@ describe('GuestTrialService', () => {
     service = new GuestTrialService(mockRedis as any);
   });
 
-  it('issues a one-time token, consumes it once, and blocks reuse and re-issuance for the same IP', async () => {
+  it('allows repeated guest trial usage and re-issuance without 1-time limit', async () => {
     const issued = await service.issueToken('127.0.0.1', 'generate');
     expect(issued.alreadyUsed).toBe(false);
     expect(issued.token).toBeTruthy();
@@ -29,15 +29,20 @@ describe('GuestTrialService', () => {
       service.consumeTokenOrThrow(issued.token!, 'generate'),
     ).resolves.toBeUndefined();
 
-    // Reuse must fail
+    // Repeated reuse must succeed
     await expect(
       service.consumeTokenOrThrow(issued.token!, 'generate'),
-    ).rejects.toThrow(UnauthorizedException);
+    ).resolves.toBeUndefined();
 
-    // Re-issuance for same IP & feature must report alreadyUsed
+    // Direct call without token must also succeed
+    await expect(
+      service.consumeTokenOrThrow(undefined, 'generate'),
+    ).resolves.toBeUndefined();
+
+    // Re-issuance for same IP & feature must still succeed
     const second = await service.issueToken('127.0.0.1', 'generate');
-    expect(second.alreadyUsed).toBe(true);
-    expect(second.token).toBeNull();
+    expect(second.alreadyUsed).toBe(false);
+    expect(second.token).toBeTruthy();
   });
 
   it('rejects token when feature mismatches', async () => {

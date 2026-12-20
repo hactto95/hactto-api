@@ -7,10 +7,61 @@ import {
   ExternalWinningShop,
   IWinningNumberFetcher,
 } from '../../domain/ports/winning-number-fetcher.port';
+import { WinningNumberPrizeInfo } from '../../domain/aggregates/winning-number.entity';
 import {
   Lt365,
   Lt365ResponseDto,
 } from '../../presentation/dtos/responses/lt365-response.dto';
+
+function toNullableNonNegInt(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.trunc(num);
+}
+
+function toNullableDrawDate(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return /^\d{8}$/.test(trimmed) ? trimmed : null;
+}
+
+function extractPrizeInfo(lt365: Lt365): WinningNumberPrizeInfo {
+  const totalSales =
+    toNullableNonNegInt(lt365.wholEpsdSumNtslAmt) ??
+    toNullableNonNegInt(lt365.rlvtEpsdSumNtslAmt);
+  return {
+    drawDate: toNullableDrawDate(lt365.ltRflYmd),
+    totalSalesAmount: totalSales,
+    ranks: {
+      1: {
+        winCount: toNullableNonNegInt(lt365.rnk1WnNope),
+        winAmount: toNullableNonNegInt(lt365.rnk1WnAmt),
+      },
+      2: {
+        winCount: toNullableNonNegInt(lt365.rnk2WnNope),
+        winAmount: toNullableNonNegInt(lt365.rnk2WnAmt),
+      },
+      3: {
+        winCount: toNullableNonNegInt(lt365.rnk3WnNope),
+        winAmount: toNullableNonNegInt(lt365.rnk3WnAmt),
+      },
+      4: {
+        winCount: toNullableNonNegInt(lt365.rnk4WnNope),
+        winAmount: toNullableNonNegInt(lt365.rnk4WnAmt),
+      },
+      5: {
+        winCount: toNullableNonNegInt(lt365.rnk5WnNope),
+        winAmount: toNullableNonNegInt(lt365.rnk5WnAmt),
+      },
+    },
+    purchaseTypeCounts: {
+      auto: toNullableNonNegInt(lt365.winType1),
+      manual: toNullableNonNegInt(lt365.winType2),
+      semiAuto: toNullableNonNegInt(lt365.winType3),
+    },
+  };
+}
 
 @Injectable()
 export class DhlotteryWinningNumberFetcher implements IWinningNumberFetcher {
@@ -58,6 +109,7 @@ export class DhlotteryWinningNumberFetcher implements IWinningNumberFetcher {
       dataList.push({
         episode: lt365.ltEpsd,
         numbers: lt365.getWinningNumber(),
+        prizeInfo: extractPrizeInfo(lt365),
       });
     }
     return dataList;
@@ -70,6 +122,7 @@ export class DhlotteryWinningNumberFetcher implements IWinningNumberFetcher {
     return {
       episode: lt365.ltEpsd,
       numbers: lt365.getWinningNumber(),
+      prizeInfo: extractPrizeInfo(lt365),
     };
   }
 

@@ -1,6 +1,9 @@
+import { WinningNumberPrizeInfo } from '../aggregates/winning-number.entity';
+
 export interface ExternalLotteryData {
   episode: number;
   numbers: number[];
+  prizeInfo?: WinningNumberPrizeInfo | null;
 }
 
 export interface ExternalWinningShop {

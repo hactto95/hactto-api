@@ -163,4 +163,35 @@ describe('board-html-sanitizer', () => {
 
     expect(result).toBe('<1등 기원> 이번 주 대박 나세요!');
   });
+
+  it('preserves valid lotto-slip, formula, and roi-summary widgets while removing tampered ones', () => {
+    const validSlipPayload = JSON.stringify({
+      episode: 1210,
+      memo: '추천 조합',
+      games: [{ slot: 'A', mode: 'manual', numbers: [3, 12, 21, 33, 41, 45] }],
+    }).replace(/"/g, '&quot;');
+    const tamperedSlipPayload = JSON.stringify({
+      games: [{ slot: 'A', mode: 'manual', numbers: [0, 46, 1, 2, 3, 4] }],
+    }).replace(/"/g, '&quot;');
+    const validFormulaPayload = JSON.stringify({
+      label: '투자비',
+      expression: '5000*4',
+      result: 20000,
+      format: 'krw',
+      display: 'inline',
+    }).replace(/"/g, '&quot;');
+
+    const html = [
+      `<div data-board-widget="lotto-slip" data-widget-payload="${validSlipPayload}"><div data-widget-part="body"><span data-lotto-ball="1-10">3</span></div></div>`,
+      `<div data-board-widget="lotto-slip" data-widget-payload="${tamperedSlipPayload}"><div data-widget-part="body">bad</div></div>`,
+      `<span data-board-widget="formula-inline" data-widget-payload="${validFormulaPayload}">20,000원</span>`,
+    ].join('');
+
+    const sanitized = sanitizeBoardHtml(html);
+
+    expect(sanitized).toContain('data-board-widget="lotto-slip"');
+    expect(sanitized).toContain('data-lotto-ball="1-10"');
+    expect(sanitized).toContain('data-board-widget="formula-inline"');
+    expect(sanitized).not.toContain('bad');
+  });
 });
