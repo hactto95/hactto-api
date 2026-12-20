@@ -26,15 +26,18 @@ export class GetWinningNumberByEpisodeHandler implements IQueryHandler<GetWinnin
     const cachedData = await this.redisService.get(cacheKey);
     if (cachedData) {
       const parsed = JSON.parse(cachedData);
-      const entity = new DomainWinningNumber(
-        parsed.episode,
-        parsed.numbers,
-        parsed.isDrawn,
-      );
-      if (parsed.analysis) {
-        entity.analysis = parsed.analysis;
+      if ('prizeInfo' in parsed) {
+        const entity = new DomainWinningNumber(
+          parsed.episode,
+          parsed.numbers,
+          parsed.isDrawn,
+          parsed.prizeInfo ?? null,
+        );
+        if (parsed.analysis) {
+          entity.analysis = parsed.analysis;
+        }
+        return entity;
       }
-      return entity;
     }
 
     const result = await this.repository.findByEpisode(query.episode);
@@ -53,6 +56,7 @@ export class GetWinningNumberByEpisodeHandler implements IQueryHandler<GetWinnin
           episode: result.episode,
           numbers: result.getNumberArray(),
           isDrawn: result.isDrawn,
+          prizeInfo: result.prizeInfo ?? null,
           analysis: result.analysis,
         }),
         604800, // 7 days

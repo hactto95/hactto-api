@@ -13,6 +13,24 @@ model WinningNumber {
   ltBnsWnNo Int     @default(0) @map("lt_bns_wn_no")
   isDrawn   Boolean @default(true) @map("is_drawn")
 
+  drawDate         String? @map("draw_date") // YYYYMMDD (ltRflYmd)
+  totalSalesAmount BigInt? @map("total_sales_amount") // 총 판매액 (wholEpsdSumNtslAmt)
+
+  rank1WinCount  Int?    @map("rank1_win_count") // 1등 당첨자 수 (rnk1WnNope)
+  rank1WinAmount BigInt? @map("rank1_win_amount") // 1등 1인당 당첨금 (rnk1WnAmt)
+  rank2WinCount  Int?    @map("rank2_win_count") // 2등 당첨자 수 (rnk2WnNope)
+  rank2WinAmount BigInt? @map("rank2_win_amount") // 2등 1인당 당첨금 (rnk2WnAmt)
+  rank3WinCount  Int?    @map("rank3_win_count") // 3등 당첨자 수 (rnk3WnNope)
+  rank3WinAmount BigInt? @map("rank3_win_amount") // 3등 1인당 당첨금 (rnk3WnAmt)
+  rank4WinCount  Int?    @map("rank4_win_count") // 4등 당첨자 수 (rnk4WnNope)
+  rank4WinAmount BigInt? @map("rank4_win_amount") // 4등 1인당 당첨금 (rnk4WnAmt)
+  rank5WinCount  Int?    @map("rank5_win_count") // 5등 당첨자 수 (rnk5WnNope)
+  rank5WinAmount BigInt? @map("rank5_win_amount") // 5등 1인당 당첨금 (rnk5WnAmt)
+
+  autoWinCount     Int? @map("auto_win_count") // 1등 자동 당첨 수 (winType1)
+  manualWinCount   Int? @map("manual_win_count") // 1등 수동 당첨 수 (winType2)
+  semiAutoWinCount Int? @map("semi_auto_win_count") // 1등 반자동 당첨 수 (winType3)
+
   predictions         Prediction[] // 회차 별 각 알고리즘에 대한 결과
   personalPredictions PersonalPrediction[] // 개인 예측번호 결과
 

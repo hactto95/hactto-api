@@ -1,5 +1,37 @@
 import { WinningNumber } from '../../../../generated/prisma/client';
-import { DomainWinningNumber } from '../../domain/aggregates/winning-number.entity';
+import {
+  DomainWinningNumber,
+  WinningNumberPrizeInfo,
+} from '../../domain/aggregates/winning-number.entity';
+
+function toNullableNumber(
+  val: bigint | number | null | undefined,
+): number | null {
+  if (val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+function toNullableBigInt(val: number | null | undefined): bigint | null {
+  if (val === null || val === undefined || !Number.isFinite(val)) return null;
+  return BigInt(Math.trunc(val));
+}
+
+function hasAnyPrizeField(raw: any): boolean {
+  return (
+    (raw.drawDate !== null && raw.drawDate !== undefined) ||
+    (raw.totalSalesAmount !== null && raw.totalSalesAmount !== undefined) ||
+    (raw.rank1WinAmount !== null && raw.rank1WinAmount !== undefined) ||
+    (raw.rank1WinCount !== null && raw.rank1WinCount !== undefined) ||
+    (raw.rank2WinAmount !== null && raw.rank2WinAmount !== undefined) ||
+    (raw.rank3WinAmount !== null && raw.rank3WinAmount !== undefined) ||
+    (raw.rank4WinAmount !== null && raw.rank4WinAmount !== undefined) ||
+    (raw.rank5WinAmount !== null && raw.rank5WinAmount !== undefined) ||
+    (raw.autoWinCount !== null && raw.autoWinCount !== undefined) ||
+    (raw.manualWinCount !== null && raw.manualWinCount !== undefined) ||
+    (raw.semiAutoWinCount !== null && raw.semiAutoWinCount !== undefined)
+  );
+}
 
 export class InfraWinningNumberMapper {
   static toEntity(raw: any): DomainWinningNumber {
@@ -12,10 +44,45 @@ export class InfraWinningNumberMapper {
       raw.lt6WnNo,
       raw.ltBnsWnNo,
     ];
+    const prizeInfo: WinningNumberPrizeInfo | null = hasAnyPrizeField(raw)
+      ? {
+          drawDate: raw.drawDate ?? null,
+          totalSalesAmount: toNullableNumber(raw.totalSalesAmount),
+          ranks: {
+            1: {
+              winCount: toNullableNumber(raw.rank1WinCount),
+              winAmount: toNullableNumber(raw.rank1WinAmount),
+            },
+            2: {
+              winCount: toNullableNumber(raw.rank2WinCount),
+              winAmount: toNullableNumber(raw.rank2WinAmount),
+            },
+            3: {
+              winCount: toNullableNumber(raw.rank3WinCount),
+              winAmount: toNullableNumber(raw.rank3WinAmount),
+            },
+            4: {
+              winCount: toNullableNumber(raw.rank4WinCount),
+              winAmount: toNullableNumber(raw.rank4WinAmount),
+            },
+            5: {
+              winCount: toNullableNumber(raw.rank5WinCount),
+              winAmount: toNullableNumber(raw.rank5WinAmount),
+            },
+          },
+          purchaseTypeCounts: {
+            auto: toNullableNumber(raw.autoWinCount),
+            manual: toNullableNumber(raw.manualWinCount),
+            semiAuto: toNullableNumber(raw.semiAutoWinCount),
+          },
+        }
+      : null;
+
     const entity = new DomainWinningNumber(
       raw.episode,
       numbersArray,
       raw.isDrawn,
+      prizeInfo,
     );
     if (raw.winningNumberAnalysis?.analysis) {
       const a = raw.winningNumberAnalysis.analysis;
@@ -55,6 +122,7 @@ export class InfraWinningNumberMapper {
 
   static toPersistence(entity: DomainWinningNumber): WinningNumber {
     const rawNumbers: number[] = entity.getNumberArray();
+    const p = entity.prizeInfo;
     return {
       episode: entity.episode,
       lt1WnNo: rawNumbers[0],
@@ -65,6 +133,21 @@ export class InfraWinningNumberMapper {
       lt6WnNo: rawNumbers[5],
       ltBnsWnNo: rawNumbers[6],
       isDrawn: entity.isDrawn,
+      drawDate: p?.drawDate ?? null,
+      totalSalesAmount: toNullableBigInt(p?.totalSalesAmount),
+      rank1WinCount: p?.ranks[1].winCount ?? null,
+      rank1WinAmount: toNullableBigInt(p?.ranks[1].winAmount),
+      rank2WinCount: p?.ranks[2].winCount ?? null,
+      rank2WinAmount: toNullableBigInt(p?.ranks[2].winAmount),
+      rank3WinCount: p?.ranks[3].winCount ?? null,
+      rank3WinAmount: toNullableBigInt(p?.ranks[3].winAmount),
+      rank4WinCount: p?.ranks[4].winCount ?? null,
+      rank4WinAmount: toNullableBigInt(p?.ranks[4].winAmount),
+      rank5WinCount: p?.ranks[5].winCount ?? null,
+      rank5WinAmount: toNullableBigInt(p?.ranks[5].winAmount),
+      autoWinCount: p?.purchaseTypeCounts.auto ?? null,
+      manualWinCount: p?.purchaseTypeCounts.manual ?? null,
+      semiAutoWinCount: p?.purchaseTypeCounts.semiAuto ?? null,
     };
   }
 }
