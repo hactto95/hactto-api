@@ -7,9 +7,11 @@ import { ChatMessageService } from './application/chat-message.service';
 import { ChatModerationFilterService } from './application/chat-moderation-filter.service';
 import { DefaultRoomsSeedService } from './application/default-rooms.seed';
 import { NumberMentionAggregatorService } from './application/number-mention-aggregator.service';
+import { FallbackLlmSummarizerAdapter } from './infrastructure/fallback-llm-summarizer.adapter';
 import { GeminiSummarizerAdapter } from './infrastructure/gemini-summarizer.adapter';
 import { LLM_SUMMARIZER_PORT } from './infrastructure/llm-summarizer.port';
 import { LoungeRedisService } from './infrastructure/lounge-redis.service';
+import { OpenAiCompatibleSummarizerAdapter } from './infrastructure/openai-compatible-summarizer.adapter';
 import { AdminChatLoungeController } from './presentation/admin-chat-lounge.controller';
 import { ChatLoungeController } from './presentation/chat-lounge.controller';
 import { LoungeGateway } from './presentation/lounge.gateway';
@@ -23,9 +25,11 @@ import { LoungeGateway } from './presentation/lounge.gateway';
     ChatMessageService,
     NumberMentionAggregatorService,
     GeminiSummarizerAdapter,
+    OpenAiCompatibleSummarizerAdapter,
+    FallbackLlmSummarizerAdapter,
     {
       provide: LLM_SUMMARIZER_PORT,
-      useExisting: GeminiSummarizerAdapter,
+      useExisting: FallbackLlmSummarizerAdapter,
     },
     LoungeGateway,
     AiModeratorService,

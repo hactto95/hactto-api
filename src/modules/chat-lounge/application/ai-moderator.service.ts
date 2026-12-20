@@ -416,144 +416,196 @@ export class AiModeratorService {
           await notifyProgress(i + 1);
           continue;
         }
+
+        const alreadySkipped = await this.loungeRedis.isRoomSummarySkipped(
+          room.id,
+          summaryDate,
+        );
+        if (alreadySkipped) {
+          skippedRooms += 1;
+          this.logger.log(
+            `Skipping room ${room.id} (${room.title}) for ${summaryDate}: previously marked SKIPPED in Redis`,
+          );
+          await notifyProgress(i + 1);
+          continue;
+        }
       }
 
-      const messages = await prisma.chatMessage.findMany({
-        where: {
-          roomId: room.id,
-          senderType: 'USER',
-          isBlinded: false,
-          deletedAt: null,
-          createdAt: {
-            gte: windowStart,
-            lte: windowEnd,
-          },
-        },
-        orderBy: { createdAt: 'asc' },
-        select: {
-          userId: true,
-          content: true,
-          messageType: true,
-          metadata: true,
-          createdAt: true,
-        },
-      });
-
-      if (messages.length < config.minSummaryMessages) {
+      const roomLockToken = randomUUID();
+      const roomLockAcquired = await this.loungeRedis.acquireRoomSummaryLock(
+        room.id,
+        summaryDate,
+        roomLockToken,
+      );
+      if (!roomLockAcquired) {
         skippedRooms += 1;
-        this.logger.debug(
-          `Skipping room ${room.id} (${room.title}): ${messages.length} < minSummaryMessages(${config.minSummaryMessages})`,
+        this.logger.log(
+          `Skipping room ${room.id} (${room.title}) for ${summaryDate}: per-room summary lock already held`,
         );
         await notifyProgress(i + 1);
         continue;
       }
 
-      const mentionedNumbers = this.numberAggregator.aggregateTopNumbers(
-        messages,
-        5,
-      );
-
       try {
-        const summaryOutput = await this.summarizer.summarize({
-          scope: 'ROOM_DAILY',
-          round,
-          summaryDate,
-          roomSlug: room.slug,
-          roomTitle: room.title,
-          topicTag: room.topicTag,
-          roomDescription: room.description,
-          messages: messages.map((m) => ({
-            content: m.content,
-            createdAt: m.createdAt.toISOString(),
-          })),
-          topMentionedNumbers: mentionedNumbers,
-          modelOverride: config.geminiModel,
-          thinkingLevel: config.thinkingLevel,
-          systemPromptOverride: config.systemPromptOverride,
-        });
-
-        if (
-          !summaryOutput.hasRelevantDiscussion ||
-          summaryOutput.content.keyPoints.length === 0
-        ) {
-          skippedRooms += 1;
-          this.logger.log(
-            `Skipping room ${room.id} (${room.title}) for ${summaryDate}: no topic-relevant discussion (${summaryOutput.relevanceReason ?? 'gate=false'})`,
-          );
-          await notifyProgress(i + 1);
-          if (i < rooms.length - 1 && this.throttleMs > 0) {
-            await this.sleep(this.throttleMs);
-          }
-          continue;
-        }
-
-        const safety = this.validateSummarySafety(
-          summaryOutput.title,
-          summaryOutput.content,
-        );
-
-        const savedSummary = await prisma.chatAiSummary.create({
-          data: {
-            scope: 'ROOM_DAILY',
+        const messages = await prisma.chatMessage.findMany({
+          where: {
             roomId: room.id,
-            round,
-            summaryDate,
-            title: summaryOutput.title,
-            content: summaryOutput.content as unknown as Prisma.InputJsonValue,
-            mentionedNumbers:
-              mentionedNumbers as unknown as Prisma.InputJsonValue,
-            sourceMessageCount: messages.length,
-            modelName: summaryOutput.modelName,
-            promptTokens: summaryOutput.promptTokens,
-            completionTokens: summaryOutput.completionTokens,
-            isPublished: safety.safe,
+            senderType: 'USER',
+            isBlinded: false,
+            deletedAt: null,
+            createdAt: {
+              gte: windowStart,
+              lte: windowEnd,
+            },
+          },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            userId: true,
+            content: true,
+            messageType: true,
+            metadata: true,
+            createdAt: true,
           },
         });
 
-        summaryIds.push(savedSummary.id);
-        processedRooms += 1;
+        if (messages.length < config.minSummaryMessages) {
+          skippedRooms += 1;
+          this.logger.debug(
+            `Skipping room ${room.id} (${room.title}): ${messages.length} < minSummaryMessages(${config.minSummaryMessages})`,
+          );
+          if (!forceRoomId) {
+            await this.loungeRedis.markRoomSummarySkipped(
+              room.id,
+              summaryDate,
+              'min_messages_not_met',
+            );
+          }
+          await notifyProgress(i + 1);
+          continue;
+        }
 
-        if (safety.safe) {
-          const aiMessage = await prisma.chatMessage.create({
+        const mentionedNumbers = this.numberAggregator.aggregateTopNumbers(
+          messages,
+          5,
+        );
+
+        try {
+          const summaryOutput = await this.summarizer.summarize({
+            scope: 'ROOM_DAILY',
+            round,
+            summaryDate,
+            roomSlug: room.slug,
+            roomTitle: room.title,
+            topicTag: room.topicTag,
+            roomDescription: room.description,
+            messages: messages.map((m) => ({
+              content: m.content,
+              createdAt: m.createdAt.toISOString(),
+              messageType: m.messageType,
+            })),
+            topMentionedNumbers: mentionedNumbers,
+            modelOverride: config.geminiModel,
+            thinkingLevel: config.thinkingLevel,
+            systemPromptOverride: config.systemPromptOverride,
+          });
+
+          if (
+            !summaryOutput.hasRelevantDiscussion ||
+            summaryOutput.content.keyPoints.length === 0
+          ) {
+            skippedRooms += 1;
+            this.logger.log(
+              `Skipping room ${room.id} (${room.title}) for ${summaryDate}: no topic-relevant discussion (${summaryOutput.relevanceReason ?? 'gate=false'})`,
+            );
+            if (!forceRoomId) {
+              await this.loungeRedis.markRoomSummarySkipped(
+                room.id,
+                summaryDate,
+                summaryOutput.relevanceReason ?? 'gate=false',
+              );
+            }
+            await notifyProgress(i + 1);
+            if (i < rooms.length - 1 && this.throttleMs > 0) {
+              await this.sleep(this.throttleMs);
+            }
+            continue;
+          }
+
+          const safety = this.validateSummarySafety(
+            summaryOutput.title,
+            summaryOutput.content,
+          );
+
+          const savedSummary = await prisma.chatAiSummary.create({
             data: {
+              scope: 'ROOM_DAILY',
               roomId: room.id,
-              userId: null,
-              senderType: 'AI_MODERATOR',
-              messageType: 'AI_DAILY_SUMMARY',
-              content: summaryOutput.content.headline,
-              metadata: {
-                summaryId: savedSummary.id,
-                title: summaryOutput.title,
-                content: summaryOutput.content,
-                mentionedNumbers,
-              } as unknown as Prisma.InputJsonValue,
               round,
+              summaryDate,
+              title: summaryOutput.title,
+              content:
+                summaryOutput.content as unknown as Prisma.InputJsonValue,
+              mentionedNumbers:
+                mentionedNumbers as unknown as Prisma.InputJsonValue,
+              sourceMessageCount: messages.length,
+              modelName: summaryOutput.modelName,
+              promptTokens: summaryOutput.promptTokens,
+              completionTokens: summaryOutput.completionTokens,
+              isPublished: safety.safe,
             },
           });
 
-          this.loungeGateway.emitAiSummary(room.id, {
-            summary: savedSummary,
-            message: aiMessage,
-          });
-        } else {
-          this.logger.warn(
-            `Daily summary ${savedSummary.id} for room ${room.id} held for review: ${safety.reason}`,
-          );
-        }
-      } catch (error) {
-        const errMsg = error instanceof Error ? error.message : String(error);
-        this.logger.error(
-          `Daily AI summary failed for room ${room.id} (${room.title}): ${errMsg}`,
-        );
-        failedRooms.push({
-          roomId: room.id,
-          roomTitle: room.title,
-          roomSlug: room.slug ?? '',
-          error: errMsg.slice(0, 240),
-        });
-      }
+          summaryIds.push(savedSummary.id);
+          processedRooms += 1;
 
-      await notifyProgress(i + 1);
+          if (safety.safe) {
+            const aiMessage = await prisma.chatMessage.create({
+              data: {
+                roomId: room.id,
+                userId: null,
+                senderType: 'AI_MODERATOR',
+                messageType: 'AI_DAILY_SUMMARY',
+                content: summaryOutput.content.headline,
+                metadata: {
+                  summaryId: savedSummary.id,
+                  title: summaryOutput.title,
+                  content: summaryOutput.content,
+                  mentionedNumbers,
+                } as unknown as Prisma.InputJsonValue,
+                round,
+              },
+            });
+
+            this.loungeGateway.emitAiSummary(room.id, {
+              summary: savedSummary,
+              message: aiMessage,
+            });
+          } else {
+            this.logger.warn(
+              `Daily summary ${savedSummary.id} for room ${room.id} held for review: ${safety.reason}`,
+            );
+          }
+        } catch (error) {
+          const errMsg = error instanceof Error ? error.message : String(error);
+          this.logger.error(
+            `Daily AI summary failed for room ${room.id} (${room.title}): ${errMsg}`,
+          );
+          failedRooms.push({
+            roomId: room.id,
+            roomTitle: room.title,
+            roomSlug: room.slug ?? '',
+            error: errMsg.slice(0, 240),
+          });
+        }
+
+        await notifyProgress(i + 1);
+      } finally {
+        await this.loungeRedis.releaseRoomSummaryLock(
+          room.id,
+          summaryDate,
+          roomLockToken,
+        );
+      }
 
       if (i < rooms.length - 1 && this.throttleMs > 0) {
         await this.sleep(this.throttleMs);
