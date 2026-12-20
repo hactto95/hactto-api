@@ -19,13 +19,53 @@ export class ChatLoungeScheduler {
   @Cron('0 0 23 * * *', { timeZone: 'Asia/Seoul' })
   async handleDailyRoomSummaries(): Promise<void> {
     try {
-      const result = await this.aiModeratorService.runDailyRoomSummaries();
+      const result = await this.aiModeratorService.runDailyRoomSummaries(
+        undefined,
+        undefined,
+        false,
+        { skipExistingRooms: true },
+      );
       this.logger.log(
-        `Daily room summaries finished (date=${result.summaryDate}, processed=${result.processedRooms}, skippedRooms=${result.skippedRooms})`,
+        `Daily room summaries finished (date=${result.summaryDate}, processed=${result.processedRooms}, skippedRooms=${result.skippedRooms}, failedRooms=${result.failedRooms.length})`,
       );
     } catch (error) {
       this.logger.error(
         `Daily room summaries cron failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  @Cron('0 20,45 23 * * *', { timeZone: 'Asia/Seoul' })
+  async handleDailyRoomSummariesCatchUp(): Promise<void> {
+    const kst = new Date(Date.now() + KST_OFFSET_MS);
+    const dateKey = `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
+    const slotKey = `${dateKey}:${String(kst.getUTCHours()).padStart(2, '0')}${String(kst.getUTCMinutes()).padStart(2, '0')}`;
+
+    try {
+      const acquired = await this.loungeRedis.acquireCronLock(
+        'daily-room-summary-catchup',
+        slotKey,
+        180_000,
+      );
+      if (!acquired) {
+        this.logger.log(
+          `Skipping daily room summary catch-up for ${slotKey}: lock already held`,
+        );
+        return;
+      }
+
+      const result = await this.aiModeratorService.runDailyRoomSummaries(
+        dateKey,
+        undefined,
+        true,
+        { skipExistingRooms: true },
+      );
+      this.logger.log(
+        `Daily room summaries catch-up finished (slot=${slotKey}, processed=${result.processedRooms}, skippedRooms=${result.skippedRooms}, failedRooms=${result.failedRooms.length})`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Daily room summaries catch-up cron failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

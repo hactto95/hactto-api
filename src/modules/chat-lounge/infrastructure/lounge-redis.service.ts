@@ -44,6 +44,11 @@ export class LoungeRedisService {
   private static readonly AI_JOB_PREFIX = 'lounge:ai-job:';
   private static readonly AI_JOB_LATEST_KEY = 'lounge:ai-job:latest';
   private static readonly AI_JOB_LOCK_PREFIX = 'lounge:ai-job:lock:';
+  private static readonly LLM_COOLDOWN_PREFIX = 'lounge:llm:cooldown:';
+  private static readonly LLM_TIMEOUT_COUNT_PREFIX = 'lounge:llm:timeouts:';
+  private static readonly ROOM_SUMMARY_LOCK_PREFIX = 'lounge:ai-room-lock:';
+  private static readonly ROOM_SUMMARY_SKIPPED_PREFIX =
+    'lounge:ai-room-skipped:';
   private static readonly BANNED_KEYWORDS_KEY = 'lounge:banned-keywords';
   private static readonly RATE_LIMIT_COOLDOWN_SEC = 10;
 
@@ -376,6 +381,147 @@ export class LoungeRedisService {
         `Redis getLatestAiJobState failed: ${error instanceof Error ? error.message : String(error)}`,
       );
       return null;
+    }
+  }
+
+  async isLlmModelInCooldown(modelKey: string): Promise<boolean> {
+    try {
+      const client = this.redisService.getClient();
+      const value = await client.get(
+        `${LoungeRedisService.LLM_COOLDOWN_PREFIX}${modelKey}`,
+      );
+      return value !== null;
+    } catch (error) {
+      this.logger.warn(
+        `Redis isLlmModelInCooldown failed for ${modelKey}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+
+  async setLlmModelCooldown(
+    modelKey: string,
+    ttlSec = 600,
+    reason = 'error',
+  ): Promise<void> {
+    try {
+      const client = this.redisService.getClient();
+      await client.set(
+        `${LoungeRedisService.LLM_COOLDOWN_PREFIX}${modelKey}`,
+        reason,
+        'EX',
+        ttlSec,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Redis setLlmModelCooldown failed for ${modelKey}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async incrementLlmTimeoutCount(
+    modelKey: string,
+    windowSec = 600,
+  ): Promise<number> {
+    try {
+      const client = this.redisService.getClient();
+      const key = `${LoungeRedisService.LLM_TIMEOUT_COUNT_PREFIX}${modelKey}`;
+      const count = await client.incr(key);
+      if (count === 1) {
+        await client.expire(key, windowSec);
+      }
+      return count;
+    } catch (error) {
+      this.logger.warn(
+        `Redis incrementLlmTimeoutCount failed for ${modelKey}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 1;
+    }
+  }
+
+  async resetLlmTimeoutCount(modelKey: string): Promise<void> {
+    try {
+      const client = this.redisService.getClient();
+      await client.del(
+        `${LoungeRedisService.LLM_TIMEOUT_COUNT_PREFIX}${modelKey}`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Redis resetLlmTimeoutCount failed for ${modelKey}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async acquireRoomSummaryLock(
+    roomId: string,
+    summaryDate: string,
+    token: string,
+    ttlMs = 3 * 60 * 1000,
+  ): Promise<boolean> {
+    const key = `${LoungeRedisService.ROOM_SUMMARY_LOCK_PREFIX}${roomId}:${summaryDate}`;
+    try {
+      const client = this.redisService.getClient();
+      const result = await client.set(key, token, 'PX', ttlMs, 'NX');
+      return result === 'OK';
+    } catch (error) {
+      this.logger.warn(
+        `Redis acquireRoomSummaryLock failed for ${roomId}:${summaryDate}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      // Fail-open so transient Redis errors never block summaries
+      return true;
+    }
+  }
+
+  async releaseRoomSummaryLock(
+    roomId: string,
+    summaryDate: string,
+    token: string,
+  ): Promise<void> {
+    const key = `${LoungeRedisService.ROOM_SUMMARY_LOCK_PREFIX}${roomId}:${summaryDate}`;
+    try {
+      const client = this.redisService.getClient();
+      const current = await client.get(key);
+      if (current === token) {
+        await client.del(key);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Redis releaseRoomSummaryLock failed for ${roomId}:${summaryDate}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async isRoomSummarySkipped(
+    roomId: string,
+    summaryDate: string,
+  ): Promise<boolean> {
+    const key = `${LoungeRedisService.ROOM_SUMMARY_SKIPPED_PREFIX}${roomId}:${summaryDate}`;
+    try {
+      const client = this.redisService.getClient();
+      const value = await client.get(key);
+      return value !== null;
+    } catch (error) {
+      this.logger.warn(
+        `Redis isRoomSummarySkipped failed for ${roomId}:${summaryDate}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+
+  async markRoomSummarySkipped(
+    roomId: string,
+    summaryDate: string,
+    reason = 'skipped',
+    ttlSec = 26 * 60 * 60,
+  ): Promise<void> {
+    const key = `${LoungeRedisService.ROOM_SUMMARY_SKIPPED_PREFIX}${roomId}:${summaryDate}`;
+    try {
+      const client = this.redisService.getClient();
+      await client.set(key, reason.slice(0, 120), 'EX', ttlSec);
+    } catch (error) {
+      this.logger.warn(
+        `Redis markRoomSummarySkipped failed for ${roomId}:${summaryDate}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 }
