@@ -18,6 +18,7 @@ export interface ChatMessageAuthorDto {
   nickname: string | null;
   avatarUrl: string | null;
   subscriptionPlan: string | null;
+  equippedBadgeKey: string | null;
 }
 
 export interface ChatMessageDto {
@@ -310,6 +311,7 @@ export class ChatMessageService {
         id: true,
         nickname: true,
         avatarUrl: true,
+        equippedBadgeKey: true,
         subscription: {
           select: {
             plan: true,
@@ -366,6 +368,7 @@ export class ChatMessageService {
                 id: true,
                 nickname: true,
                 avatarUrl: true,
+                equippedBadgeKey: true,
                 subscription: {
                   select: {
                     plan: true,
@@ -524,6 +527,7 @@ export class ChatMessageService {
     user: {
       nickname: string | null;
       avatarUrl: string | null;
+      equippedBadgeKey?: string | null;
       subscription?: { plan: string; status: string } | null;
     } | null,
     authorSanctioned = false,
@@ -547,6 +551,7 @@ export class ChatMessageService {
             nickname: user.nickname,
             avatarUrl: user.avatarUrl,
             subscriptionPlan,
+            equippedBadgeKey: user.equippedBadgeKey ?? null,
           }
         : null,
       authorSanctioned,

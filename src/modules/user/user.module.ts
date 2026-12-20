@@ -31,6 +31,14 @@ import { PaymentController } from './presentation/payment.controller';
 import { BoardController } from './presentation/board.controller';
 import { LottoOcrService } from './application/lotto-ocr.service';
 import { PostArchiveLinkService } from './application/post-archive-link.service';
+import { AchievementService } from './application/achievement.service';
+import { BacktestService } from './application/backtest.service';
+import { WorkspaceService } from './application/workspace.service';
+import {
+  AchievementController,
+  BacktestController,
+  WorkspaceController,
+} from './presentation/workspace.controller';
 import {} from './presentation/policy.controller';
 import { AuthModule } from '../auth/auth.module';
 
@@ -43,6 +51,9 @@ import { AuthModule } from '../auth/auth.module';
     UserController,
     PaymentController,
     BoardController,
+    WorkspaceController,
+    BacktestController,
+    AchievementController,
   ],
 
   providers: [
@@ -80,6 +91,9 @@ import { AuthModule } from '../auth/auth.module';
     PersonalAnalysisAutoSaveService,
     ArchiveService,
     UserProfileStatsService,
+    AchievementService,
+    BacktestService,
+    WorkspaceService,
     ...CommandHandlers,
     ...QueryHandlers,
   ],
@@ -97,6 +111,9 @@ import { AuthModule } from '../auth/auth.module';
     ArchiveService,
     UserProfileStatsService,
     PostArchiveLinkService,
+    AchievementService,
+    BacktestService,
+    WorkspaceService,
   ],
 })
 export class UserModule {}
