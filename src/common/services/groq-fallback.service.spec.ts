@@ -16,10 +16,45 @@ describe('GroqFallbackService & GeminiService fallback', () => {
     jest.restoreAllMocks();
   });
 
-  it('fails over from primary Groq model to secondary model on HTTP 429', async () => {
+  it('fails over from deprecated/404 model to live Groq production model automatically', async () => {
     process.env.FALLBACK_LLM_API_KEY = 'test-groq-key';
     process.env.FALLBACK_LLM_MODEL = 'llama-3.3-70b-versatile';
-    process.env.FALLBACK_LLM_SECONDARY_MODEL = 'llama-3.1-8b-instant';
+
+    const mockFetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: jest
+          .fn()
+          .mockResolvedValue('{"error":{"code":"model_not_found"}}'),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn().mockResolvedValue({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: '# [테스트]\n\n신규 모델 응답 본문' },
+            },
+          ],
+          usage: { prompt_tokens: 90, completion_tokens: 40 },
+        }),
+      });
+    (global as any).fetch = mockFetch;
+
+    const groqService = new GroqFallbackService();
+    const result = await groqService.generateText('테스트 프롬프트');
+
+    expect(result.model).toBe('openai/gpt-oss-120b');
+    expect(result.text).toContain('신규 모델 응답 본문');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails over from primary Groq model to secondary model on HTTP 429', async () => {
+    process.env.FALLBACK_LLM_API_KEY = 'test-groq-key';
+    process.env.FALLBACK_LLM_MODEL = 'openai/gpt-oss-120b';
+    process.env.FALLBACK_LLM_SECONDARY_MODEL = 'qwen/qwen3.8-27b';
 
     const mockFetch = jest
       .fn()
@@ -45,7 +80,7 @@ describe('GroqFallbackService & GeminiService fallback', () => {
     const groqService = new GroqFallbackService();
     const result = await groqService.generateText('테스트 프롬프트');
 
-    expect(result.model).toBe('llama-3.1-8b-instant');
+    expect(result.model).toBe('qwen/qwen3.8-27b');
     expect(result.text).toContain('보조 모델 응답 본문');
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });

@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 
 export const DEFAULT_GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
-export const DEFAULT_GROQ_PRIMARY_MODEL = 'llama-3.3-70b-versatile';
-export const DEFAULT_GROQ_SECONDARY_MODEL = 'llama-3.1-8b-instant';
+export const DEFAULT_GROQ_PRIMARY_MODEL = 'openai/gpt-oss-120b';
+export const DEFAULT_GROQ_SECONDARY_MODEL = 'qwen/qwen3.8-27b';
+export const DEFAULT_GROQ_TERTIARY_MODEL = 'openai/gpt-oss-20b';
 export const DEFAULT_GROQ_TIMEOUT_MS = 45000;
 
 export interface GroqCompletionOptions {
@@ -57,12 +58,15 @@ export class GroqFallbackService {
   }
 
   getCandidateModels(): string[] {
-    const primary =
-      process.env.FALLBACK_LLM_MODEL?.trim() || DEFAULT_GROQ_PRIMARY_MODEL;
-    const secondary =
-      process.env.FALLBACK_LLM_SECONDARY_MODEL?.trim() ||
-      DEFAULT_GROQ_SECONDARY_MODEL;
-    return primary === secondary ? [primary] : [primary, secondary];
+    const candidates = [
+      process.env.FALLBACK_LLM_MODEL?.trim(),
+      process.env.FALLBACK_LLM_SECONDARY_MODEL?.trim(),
+      DEFAULT_GROQ_PRIMARY_MODEL,
+      DEFAULT_GROQ_SECONDARY_MODEL,
+      DEFAULT_GROQ_TERTIARY_MODEL,
+    ].filter((m): m is string => Boolean(m && m.length > 0));
+
+    return Array.from(new Set(candidates));
   }
 
   getTimeoutMs(override?: number): number {
@@ -148,6 +152,16 @@ export class GroqFallbackService {
           if (!response.ok) {
             const errText = await response.text().catch(() => '');
             lastError = `HTTP ${response.status}${errText ? ` - ${errText.slice(0, 300)}` : ''}`;
+
+            const isModelNotFound =
+              response.status === 404 || errText.includes('model_not_found');
+
+            if (isModelNotFound && mIdx < models.length - 1) {
+              this.logger.warn(
+                `Groq fallback model unavailable (${model}, HTTP ${response.status}). Failing over to next candidate model...`,
+              );
+              break;
+            }
 
             if (!this.isRetryableStatus(response.status)) {
               throw new Error(
