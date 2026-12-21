@@ -1,9 +1,18 @@
-import { Inject, Injectable, BadRequestException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  BadRequestException,
+  Optional,
+} from '@nestjs/common';
 import { IHonRepository, HON_REPOSITORY_TOKEN } from '../domain/ports/hon.port';
 import {
   IPaymentRepository,
   PAYMENT_REPOSITORY_TOKEN,
 } from '../domain/ports/payment.port';
+import {
+  AchievementService,
+  UnlockedAchievementEventDto,
+} from './achievement.service';
 import { createHmac, randomUUID } from 'crypto';
 import { prisma } from '../../../libs/prisma';
 
@@ -23,6 +32,8 @@ export class HonService {
     private readonly honRepository: IHonRepository,
     @Inject(PAYMENT_REPOSITORY_TOKEN)
     private readonly paymentRepository: IPaymentRepository,
+    @Optional()
+    private readonly achievementService?: AchievementService,
   ) {}
 
   /**
@@ -683,6 +694,26 @@ export class HonService {
       });
     }
 
+    const newlyUnlockedAchievements: UnlockedAchievementEventDto[] = [];
+    if (this.achievementService) {
+      if (baseRewardGrantedNow) {
+        const unlocked = await this.achievementService.incrementProgress(
+          userId,
+          'MINIGAME_DAILY_ONE',
+          1,
+        );
+        if (unlocked) newlyUnlockedAchievements.push(unlocked);
+      }
+      if (allClearRewardGrantedNow) {
+        const unlocked = await this.achievementService.incrementProgress(
+          userId,
+          'MINIGAME_ALL_CLEAR',
+          1,
+        );
+        if (unlocked) newlyUnlockedAchievements.push(unlocked);
+      }
+    }
+
     return {
       alreadyClaimed: !baseRewardGrantedNow && !allClearRewardGrantedNow,
       rewardedHon,
@@ -695,6 +726,7 @@ export class HonService {
       paidBalance: currentPaid,
       totalBalance: currentFree + currentPaid,
       gameType: normalizedType,
+      newlyUnlockedAchievements,
     };
   }
 }

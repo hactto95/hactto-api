@@ -5,6 +5,7 @@ import { SystemStatusService } from './utils/system-status/system-status.service
 import { SystemStatusController } from './utils/system-status/system-status.controller';
 import { UserCleanupTask } from './tasks/user-cleanup.task';
 import { GeminiService } from './services/gemini.service';
+import { GroqFallbackService } from './services/groq-fallback.service';
 import { SlackNotifierService } from './services/slack-notifier.service';
 import { GuestTrialService } from './services/guest-trial.service';
 
@@ -17,6 +18,7 @@ import { GuestTrialService } from './services/guest-trial.service';
     SystemStatusService,
     UserCleanupTask,
     GeminiService,
+    GroqFallbackService,
     SlackNotifierService,
     GuestTrialService,
   ],
@@ -26,6 +28,7 @@ import { GuestTrialService } from './services/guest-trial.service';
     SystemStatusService,
     UserCleanupTask,
     GeminiService,
+    GroqFallbackService,
     SlackNotifierService,
     GuestTrialService,
   ],

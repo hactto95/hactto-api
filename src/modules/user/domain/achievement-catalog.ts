@@ -1,4 +1,4 @@
-export type AchievementCategory = 'WEEKLY' | 'EXPLORE' | 'RECAP';
+export type AchievementCategory = 'WEEKLY' | 'EXPLORE' | 'RECAP' | 'MINIGAME';
 export type AchievementTier = 'BRONZE' | 'SILVER' | 'GOLD' | 'PLATINUM';
 export type AchievementCurrentTier = 'LOCKED' | AchievementTier;
 
@@ -28,8 +28,8 @@ export const CORE_ACHIEVEMENTS: AchievementDefinition[] = [
     unitLabel: '게임',
     category: 'WEEKLY',
     tiers: { BRONZE: 3, SILVER: 15, GOLD: 50, PLATINUM: 150 },
-    ctaPath: '/portfolio',
-    ctaLabel: '내 조합 담기',
+    ctaPath: '/ledger',
+    ctaLabel: '가계부에 담기',
   },
   {
     key: 'WEEKLY_ROUTINE',
@@ -38,7 +38,7 @@ export const CORE_ACHIEVEMENTS: AchievementDefinition[] = [
     unitLabel: '회차',
     category: 'WEEKLY',
     tiers: { BRONZE: 2, SILVER: 5, GOLD: 12, PLATINUM: 26 },
-    ctaPath: '/portfolio',
+    ctaPath: '/ledger',
     ctaLabel: '이번 주 기록하기',
   },
   {
@@ -48,17 +48,17 @@ export const CORE_ACHIEVEMENTS: AchievementDefinition[] = [
     unitLabel: '회',
     category: 'WEEKLY',
     tiers: { BRONZE: 1, SILVER: 5, GOLD: 15, PLATINUM: 30 },
-    ctaPath: '/portfolio',
+    ctaPath: '/ledger',
     ctaLabel: '균형 점수 점검',
   },
   {
     key: 'PURCHASE_PLANNER',
     title: '실전 구매 플래너',
-    description: '포트폴리오에서 실제 구매 완료 체크를 누적 기록하세요.',
+    description: '가계부에서 실제 구매 완료 체크를 누적 기록하세요.',
     unitLabel: '게임',
     category: 'WEEKLY',
     tiers: { BRONZE: 5, SILVER: 20, GOLD: 50, PLATINUM: 100 },
-    ctaPath: '/portfolio',
+    ctaPath: '/ledger',
     ctaLabel: '구매 체크하기',
   },
   {
@@ -90,8 +90,8 @@ export const CORE_ACHIEVEMENTS: AchievementDefinition[] = [
     unitLabel: '회',
     category: 'RECAP',
     tiers: { BRONZE: 1, SILVER: 5, GOLD: 15, PLATINUM: 30 },
-    ctaPath: '/my-report',
-    ctaLabel: '복기 리포트 보기',
+    ctaPath: '/ledger?tab=recap',
+    ctaLabel: '복기 장부 보기',
   },
   {
     key: 'NEAR_MISS_COLLECTOR',
@@ -101,8 +101,29 @@ export const CORE_ACHIEVEMENTS: AchievementDefinition[] = [
     unitLabel: '회',
     category: 'RECAP',
     tiers: { BRONZE: 1, SILVER: 5, GOLD: 15, PLATINUM: 40 },
-    ctaPath: '/my-report',
+    ctaPath: '/ledger?tab=recap',
     ctaLabel: '아차상 확인하기',
+  },
+  {
+    key: 'MINIGAME_DAILY_ONE',
+    title: '일일 미니게임 도전자',
+    description: '하루 최소 1개 이상의 로또 미니게임을 클리어하세요.',
+    unitLabel: '일',
+    category: 'MINIGAME',
+    tiers: { BRONZE: 1, SILVER: 7, GOLD: 21, PLATINUM: 60 },
+    ctaPath: '/minigame',
+    ctaLabel: '미니게임 도전',
+  },
+  {
+    key: 'MINIGAME_ALL_CLEAR',
+    title: '데일리 4종 그랜드슬램',
+    description:
+      '하루 안에 4개 미니게임(퀴즈·메모리·추리·캐처)을 모두 클리어하세요.',
+    unitLabel: '일',
+    category: 'MINIGAME',
+    tiers: { BRONZE: 1, SILVER: 5, GOLD: 15, PLATINUM: 40 },
+    ctaPath: '/minigame',
+    ctaLabel: '4종 올클리어 도전',
   },
 ];
 
