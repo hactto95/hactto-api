@@ -8,6 +8,7 @@ model User {
   profileVisibility Json?     @map("profile_visibility")
   equippedBadgeKey  String?   @map("equipped_badge_key") @db.VarChar(50)
   weeklyBudget      Int?      @map("weekly_budget")
+  showLiveLounge    Boolean   @default(true) @map("show_live_lounge")
   provider          String    @default("local")
   providerId   String?   @map("provider_id")
   restoreToken String?   @unique @map("restore_token")

@@ -24,6 +24,7 @@ import {
   BacktestSimulateDto,
   CreatePortfolioItemDto,
   EquipBadgeDto,
+  ReorderPortfolioItemsDto,
   UpdatePortfolioItemDto,
   UpdateWeeklyBudgetDto,
 } from './dtos/requests/workspace-requests.dto';
@@ -65,6 +66,21 @@ export class WorkspaceController {
   @Post('portfolio')
   async addPortfolioItem(@Req() req: any, @Body() dto: CreatePortfolioItemDto) {
     return this.workspaceService.addPortfolioItem(extractUserId(req), dto);
+  }
+
+  @ApiOperation({
+    summary: '포트폴리오 항목 일괄 순서 및 구매 상태 변경 (D&D)',
+  })
+  @ResponseMessage('success.update')
+  @Patch('portfolio/reorder')
+  async reorderPortfolioItems(
+    @Req() req: any,
+    @Body() dto: ReorderPortfolioItemsDto,
+  ) {
+    return this.workspaceService.reorderPortfolioItems(
+      extractUserId(req),
+      dto.items,
+    );
   }
 
   @ApiOperation({ summary: '포트폴리오 항목 수정 (구매 체크 / 메모)' })

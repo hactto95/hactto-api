@@ -10,6 +10,7 @@ model WeeklyPortfolioItem {
   source        String    @default("MANUAL") @db.VarChar(20)
   algorithmKey  String?   @map("algorithm_key") @db.VarChar(60)
   isPurchased   Boolean   @default(false) @map("is_purchased")
+  sortOrder     Int       @default(0) @map("sort_order")
   memo          String?   @db.VarChar(120)
   matchedRank   Int?      @map("matched_rank")
   matchedCount  Int?      @map("matched_count")

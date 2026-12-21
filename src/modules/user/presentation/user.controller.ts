@@ -141,6 +141,55 @@ export class UserController {
     return { success: true, data: next };
   }
 
+  @ApiOperation({
+    summary: 'Get current user UI preferences (Live Lounge toggle, etc.)',
+  })
+  @UseGuards(JwtAuthGuard)
+  @Get('preferences')
+  async getUserPreferences() {
+    const userId = this.requestParser.getUserId();
+    if (!userId) throw new BadRequestException('User ID가 유효하지 않습니다.');
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { showLiveLounge: true },
+    });
+    if (!user) throw new NotFoundException('방문자를 찾을 수 없습니다.');
+    return {
+      success: true,
+      data: { showLiveLounge: user.showLiveLounge ?? true },
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Update current user UI preferences (Live Lounge toggle, etc.)',
+  })
+  @UseGuards(JwtAuthGuard)
+  @Patch('preferences')
+  async updateUserPreferences(@Body() body: { showLiveLounge?: boolean }) {
+    const userId = this.requestParser.getUserId();
+    if (!userId) throw new BadRequestException('User ID가 유효하지 않습니다.');
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { showLiveLounge: true },
+    });
+    if (!user) throw new NotFoundException('방문자를 찾을 수 없습니다.');
+
+    const nextShowLiveLounge =
+      typeof body?.showLiveLounge === 'boolean'
+        ? body.showLiveLounge
+        : (user.showLiveLounge ?? true);
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { showLiveLounge: nextShowLiveLounge },
+    });
+
+    return {
+      success: true,
+      data: { showLiveLounge: nextShowLiveLounge },
+    };
+  }
+
   @ApiOperation({ summary: 'Check if nickname exists' })
   @Get('check-nickname')
   async checkNickname(@Query('nickname') nickname: string) {

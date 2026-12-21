@@ -33,6 +33,7 @@ export interface PortfolioItemDto {
   source: string;
   algorithmKey: string | null;
   isPurchased: boolean;
+  sortOrder: number;
   memo: string | null;
   matchedRank: number | null;
   matchedCount: number | null;
@@ -144,6 +145,7 @@ export class WorkspaceService {
     source: string;
     algorithmKey: string | null;
     isPurchased: boolean;
+    sortOrder?: number;
     memo: string | null;
     matchedRank: number | null;
     matchedCount: number | null;
@@ -162,6 +164,7 @@ export class WorkspaceService {
       source: row.source,
       algorithmKey: row.algorithmKey,
       isPurchased: row.isPurchased,
+      sortOrder: row.sortOrder ?? 0,
       memo: row.memo,
       matchedRank: row.matchedRank,
       matchedCount: row.matchedCount,
@@ -370,7 +373,7 @@ export class WorkspaceService {
 
     const rows = await prisma.weeklyPortfolioItem.findMany({
       where: { userId, targetEpisode },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
     });
 
     const items = rows.map((r) => this.toItemDto(r));
@@ -515,6 +518,7 @@ export class WorkspaceService {
           ? { isPurchased: dto.isPurchased }
           : {}),
         ...(dto.memo !== undefined ? { memo: dto.memo.trim() || null } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
       },
     });
 
@@ -530,6 +534,62 @@ export class WorkspaceService {
 
     return {
       item: this.toItemDto(updated),
+      newlyUnlockedAchievements,
+    };
+  }
+
+  async reorderPortfolioItems(
+    userId: string,
+    entries: Array<{ id: number; isPurchased: boolean; sortOrder: number }>,
+  ): Promise<{
+    updatedCount: number;
+    newlyUnlockedAchievements: UnlockedAchievementEventDto[];
+  }> {
+    const ids = entries.map((e) => e.id);
+    const existingRows = await prisma.weeklyPortfolioItem.findMany({
+      where: { userId, id: { in: ids } },
+      select: { id: true, isPurchased: true },
+    });
+
+    const existingMap = new Map(existingRows.map((r) => [r.id, r]));
+    const validEntries = entries.filter((e) => existingMap.has(e.id));
+
+    if (validEntries.length === 0) {
+      return { updatedCount: 0, newlyUnlockedAchievements: [] };
+    }
+
+    let newlyPurchasedDelta = 0;
+    for (const entry of validEntries) {
+      const prev = existingMap.get(entry.id);
+      if (prev && !prev.isPurchased && entry.isPurchased) {
+        newlyPurchasedDelta += 1;
+      }
+    }
+
+    await prisma.$transaction(
+      validEntries.map((entry) =>
+        prisma.weeklyPortfolioItem.update({
+          where: { id: entry.id },
+          data: {
+            isPurchased: entry.isPurchased,
+            sortOrder: entry.sortOrder,
+          },
+        }),
+      ),
+    );
+
+    const newlyUnlockedAchievements: UnlockedAchievementEventDto[] = [];
+    if (newlyPurchasedDelta > 0) {
+      const buyUnlock = await this.achievementService.incrementProgress(
+        userId,
+        'PURCHASE_PLANNER',
+        newlyPurchasedDelta,
+      );
+      if (buyUnlock) newlyUnlockedAchievements.push(buyUnlock);
+    }
+
+    return {
+      updatedCount: validEntries.length,
       newlyUnlockedAchievements,
     };
   }
