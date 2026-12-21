@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { GroqFallbackService } from './groq-fallback.service';
 import {
   sanitizeTriviaNarrationForTts,
   TriviaShortsDayType,
@@ -373,6 +374,11 @@ export class GeminiService {
   private readonly retryDelaysMs =
     process.env.NODE_ENV === 'test' ? [0, 0] : [3000, 7000];
 
+  constructor(
+    @Optional()
+    private readonly groqFallbackService?: GroqFallbackService,
+  ) {}
+
   private sleep(ms: number): Promise<void> {
     if (ms <= 0) return Promise.resolve();
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -704,6 +710,72 @@ ${trendLines}
     throw new GeminiRetryExhaustedError(model, maxAttempts, lastError);
   }
 
+  private async generateTextWithFallback(
+    prompt: string,
+    options?: {
+      modelOverride?: string;
+      timeoutMs?: number;
+      maxAttempts?: number;
+      jsonMode?: boolean;
+      contextLabel?: string;
+    },
+  ): Promise<{ text: string; provider: 'GEMINI' | 'GROQ'; model: string }> {
+    const contextLabel = options?.contextLabel || 'generateText';
+    const hasGeminiKey = Boolean(this.apiKey || process.env.GEMINI_API_KEY);
+
+    if (hasGeminiKey) {
+      try {
+        const { response, model } = await this.callGeminiWithRetry(prompt, {
+          modelOverride: options?.modelOverride,
+          timeoutMs: options?.timeoutMs,
+          maxAttempts: options?.maxAttempts,
+        });
+
+        const data = await response.json();
+        const candidate = data?.candidates?.[0];
+        if (candidate?.finishReason === 'MAX_TOKENS') {
+          this.logger.warn(
+            `Gemini response hit MAX_TOKENS limit (${contextLabel})! Output might be truncated.`,
+          );
+        }
+        const rawText = this.extractTextFromCandidate(candidate);
+        if (rawText) {
+          return { text: rawText, provider: 'GEMINI', model };
+        }
+        throw new GeminiRetryExhaustedError(
+          model,
+          options?.maxAttempts ?? 3,
+          'Gemini API returned empty text',
+        );
+      } catch (err: any) {
+        const isFallbackEligible = err instanceof GeminiRetryExhaustedError;
+        if (!isFallbackEligible || !this.groqFallbackService?.isConfigured()) {
+          throw err;
+        }
+        this.logger.warn(
+          `[${contextLabel}] Gemini exhausted (${err.message}). Falling back to Groq...`,
+        );
+      }
+    } else if (!this.groqFallbackService?.isConfigured()) {
+      throw new Error(
+        'GEMINI_API_KEY is not configured in environment variables.',
+      );
+    }
+
+    const fallbackResult = await this.groqFallbackService!.generateText(
+      prompt,
+      {
+        jsonMode: options?.jsonMode,
+        timeoutMs: Math.min(options?.timeoutMs ?? 45000, 60000),
+      },
+    );
+    return {
+      text: fallbackResult.text,
+      provider: 'GROQ',
+      model: fallbackResult.model,
+    };
+  }
+
   private parseTitleAndContent(
     rawText: string,
     defaultTitle: string,
@@ -743,20 +815,13 @@ ${trendLines}
     options?: { modelOverride?: string },
   ): Promise<{ title: string; content: string }> {
     const prompt = this.buildLottoBriefingPrompt(ctx);
-    const { response } = await this.callGeminiWithRetry(prompt, {
+    const { text: rawText } = await this.generateTextWithFallback(prompt, {
       modelOverride: options?.modelOverride,
       timeoutMs: 120000,
       maxAttempts: 3,
+      contextLabel: 'generateBriefing',
     });
 
-    const data = await response.json();
-    const candidate = data?.candidates?.[0];
-    if (candidate?.finishReason === 'MAX_TOKENS') {
-      this.logger.warn(
-        'Gemini response hit MAX_TOKENS limit! Output might be truncated.',
-      );
-    }
-    const rawText = this.extractTextFromCandidate(candidate);
     const targetRound = ctx.targetRound || ctx.round + 1;
 
     return this.parseTitleAndContent(
@@ -770,20 +835,12 @@ ${trendLines}
     options?: { modelOverride?: string },
   ): Promise<{ title: string; content: string }> {
     const prompt = this.buildQuantAnalysisPrompt(meta);
-    const { response } = await this.callGeminiWithRetry(prompt, {
+    const { text: rawText } = await this.generateTextWithFallback(prompt, {
       modelOverride: options?.modelOverride,
       timeoutMs: 120000,
       maxAttempts: 3,
+      contextLabel: 'generateQuantAnalysis',
     });
-
-    const data = await response.json();
-    const candidate = data?.candidates?.[0];
-    if (candidate?.finishReason === 'MAX_TOKENS') {
-      this.logger.warn(
-        'Gemini quant analysis response hit MAX_TOKENS limit! Output might be truncated.',
-      );
-    }
-    const rawText = this.extractTextFromCandidate(candidate);
 
     return this.parseTitleAndContent(
       rawText,
@@ -2784,17 +2841,20 @@ ${SHORTS_RETENTION_HOOK_RULES}
   }
 
   private async callGeminiJson<T>(prompt: string): Promise<T | null> {
-    const apiKey = this.apiKey || process.env.GEMINI_API_KEY;
-    if (!apiKey) return null;
+    const hasAnyProvider = Boolean(
+      this.apiKey ||
+      process.env.GEMINI_API_KEY ||
+      this.groqFallbackService?.isConfigured(),
+    );
+    if (!hasAnyProvider) return null;
 
     try {
-      const { response } = await this.callGeminiWithRetry(prompt, {
+      const { text: rawText } = await this.generateTextWithFallback(prompt, {
         timeoutMs: 15000,
         maxAttempts: 3,
+        jsonMode: true,
+        contextLabel: 'callGeminiJson',
       });
-      const data = await response.json();
-      const rawText: string =
-        data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       const jsonMatch = rawText.match(/\{[\s\S]*\}/);
       if (!jsonMatch) return null;
       return JSON.parse(jsonMatch[0]) as T;

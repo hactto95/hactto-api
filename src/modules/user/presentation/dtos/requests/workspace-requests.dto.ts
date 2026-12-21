@@ -10,7 +10,9 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class CreatePortfolioItemDto {
   @IsArray()
@@ -55,6 +57,33 @@ export class UpdatePortfolioItemDto {
   @IsString()
   @MaxLength(120)
   memo?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  sortOrder?: number;
+}
+
+export class ReorderPortfolioItemEntryDto {
+  @IsInt()
+  @Min(1)
+  id: number;
+
+  @IsBoolean()
+  isPurchased: boolean;
+
+  @IsInt()
+  @Min(0)
+  sortOrder: number;
+}
+
+export class ReorderPortfolioItemsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ReorderPortfolioItemEntryDto)
+  items: ReorderPortfolioItemEntryDto[];
 }
 
 export class BacktestSimulateDto {
