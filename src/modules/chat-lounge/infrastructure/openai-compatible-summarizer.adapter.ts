@@ -15,7 +15,7 @@ import {
 } from './summary-prompt-builder';
 
 export const DEFAULT_FALLBACK_LLM_BASE_URL = 'https://api.groq.com/openai/v1';
-export const DEFAULT_FALLBACK_LLM_MODEL = 'llama-3.3-70b-versatile';
+export const DEFAULT_FALLBACK_LLM_MODEL = 'openai/gpt-oss-120b';
 export const DEFAULT_FALLBACK_LLM_TIMEOUT_MS = 35 * 1000; // 35 seconds
 
 export class OpenAiCompatibleTimeoutError extends Error {
