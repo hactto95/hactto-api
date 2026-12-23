@@ -321,6 +321,7 @@ export class LottoOcrService {
       }
 
       const cleanedLine = line
+        .replace(/^\s*[A-E]\s*(?:수\s*동|자\s*동|반\s*자\s*동)?\s*/i, '')
         .replace(/[oO]/g, '0')
         .replace(/[ilI]/g, '1')
         .replace(/[sS]/g, '5')
@@ -580,6 +581,10 @@ export class LottoOcrService {
       const numberWords: { num: number; word: (typeof wordBlocks)[0] }[] = [];
 
       for (const w of row) {
+        // Skip single-letter game row labels (A~E) so 'B' is never misread as '8'
+        if (/^[A-E]$/i.test(w.text)) {
+          continue;
+        }
         const cleaned = w.text
           .replace(/[oO]/g, '0')
           .replace(/[ilI]/g, '1')
@@ -787,6 +792,7 @@ export class LottoOcrService {
 
       // try fallback regex
       const cleanedLine = line
+        .replace(/^\s*[A-E]\s*(?:수\s*동|자\s*동|반\s*자\s*동)?\s*/i, '')
         .replace(/[oO]/g, '0')
         .replace(/[ilI]/g, '1')
         .replace(/[sS]/g, '5')

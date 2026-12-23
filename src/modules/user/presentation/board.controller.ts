@@ -50,6 +50,13 @@ import {
   formatWeatherSummary,
 } from '../../lottery-analysis/domain/types/ai-post-metadata.types';
 
+const USER_AUTHOR_SELECT = {
+  id: true,
+  nickname: true,
+  avatarUrl: true,
+  equippedBadgeKey: true,
+} as const;
+
 @ApiTags('- Board')
 @Controller('user/board')
 export class BoardController {
@@ -192,7 +199,7 @@ export class BoardController {
           skip,
           take: limit,
           include: {
-            user: { select: { id: true, nickname: true, avatarUrl: true } },
+            user: { select: USER_AUTHOR_SELECT },
             _count: {
               select: { likes: true, comments: true, archiveLinks: true },
             },
@@ -270,7 +277,7 @@ export class BoardController {
       isAi: true,
       isAdmin: true,
       aiPostType: true,
-      user: { select: { id: true, nickname: true, avatarUrl: true } },
+      user: { select: USER_AUTHOR_SELECT },
       _count: { select: { likes: true, comments: true, archiveLinks: true } },
       attachments: { take: 1, select: { id: true, imageUrl: true } },
     };
@@ -388,14 +395,14 @@ export class BoardController {
     const post = await prisma.post.findUnique({
       where: { id: numId },
       include: {
-        user: { select: { id: true, nickname: true, avatarUrl: true } },
+        user: { select: USER_AUTHOR_SELECT },
         _count: { select: { likes: true, comments: true, archiveLinks: true } },
         attachments: true,
         archiveLinks: { orderBy: { id: 'asc' } },
         comments: {
           orderBy: { createdAt: 'desc' },
           include: {
-            user: { select: { id: true, nickname: true, avatarUrl: true } },
+            user: { select: USER_AUTHOR_SELECT },
             _count: { select: { likes: true } },
             likes: userId ? { where: { userId } } : false,
           },
@@ -633,6 +640,9 @@ export class BoardController {
         content,
         isAdmin,
       },
+      include: {
+        user: { select: USER_AUTHOR_SELECT },
+      },
     });
     return { success: true, data: comment };
   }
@@ -813,7 +823,7 @@ export class BoardController {
           : undefined,
       },
       include: {
-        user: { select: { id: true, nickname: true, avatarUrl: true } },
+        user: { select: USER_AUTHOR_SELECT },
         attachments: true,
         archiveLinks: { orderBy: { id: 'asc' } },
         _count: { select: { likes: true, comments: true } },
@@ -954,7 +964,7 @@ export class BoardController {
         }),
       },
       include: {
-        user: { select: { id: true, nickname: true, avatarUrl: true } },
+        user: { select: USER_AUTHOR_SELECT },
         attachments: true,
         archiveLinks: { orderBy: { id: 'asc' } },
         _count: { select: { likes: true, comments: true } },
