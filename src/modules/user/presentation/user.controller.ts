@@ -142,7 +142,8 @@ export class UserController {
   }
 
   @ApiOperation({
-    summary: 'Get current user UI preferences (Live Lounge toggle, etc.)',
+    summary:
+      'Get current user UI preferences (Live Lounge toggle, favorite algorithms, etc.)',
   })
   @UseGuards(JwtAuthGuard)
   @Get('preferences')
@@ -151,42 +152,99 @@ export class UserController {
     if (!userId) throw new BadRequestException('User ID가 유효하지 않습니다.');
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { showLiveLounge: true },
+      select: { showLiveLounge: true, favoriteAlgorithms: true },
     });
     if (!user) throw new NotFoundException('방문자를 찾을 수 없습니다.');
+    const favoriteAlgorithms = Array.isArray(user.favoriteAlgorithms)
+      ? user.favoriteAlgorithms.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : null;
     return {
       success: true,
-      data: { showLiveLounge: user.showLiveLounge ?? true },
+      data: {
+        showLiveLounge: user.showLiveLounge ?? true,
+        favoriteAlgorithms,
+      },
     };
   }
 
   @ApiOperation({
-    summary: 'Update current user UI preferences (Live Lounge toggle, etc.)',
+    summary:
+      'Update current user UI preferences (Live Lounge toggle, favorite algorithms, etc.)',
   })
   @UseGuards(JwtAuthGuard)
   @Patch('preferences')
-  async updateUserPreferences(@Body() body: { showLiveLounge?: boolean }) {
+  async updateUserPreferences(
+    @Body()
+    body: {
+      showLiveLounge?: boolean;
+      favoriteAlgorithms?: string[];
+    },
+  ) {
     const userId = this.requestParser.getUserId();
     if (!userId) throw new BadRequestException('User ID가 유효하지 않습니다.');
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { showLiveLounge: true },
+      select: { showLiveLounge: true, favoriteAlgorithms: true },
     });
     if (!user) throw new NotFoundException('방문자를 찾을 수 없습니다.');
 
-    const nextShowLiveLounge =
-      typeof body?.showLiveLounge === 'boolean'
-        ? body.showLiveLounge
-        : (user.showLiveLounge ?? true);
+    const updateData: {
+      showLiveLounge?: boolean;
+      favoriteAlgorithms?: string[];
+    } = {};
 
-    await prisma.user.update({
-      where: { id: userId },
-      data: { showLiveLounge: nextShowLiveLounge },
-    });
+    if (typeof body?.showLiveLounge === 'boolean') {
+      updateData.showLiveLounge = body.showLiveLounge;
+    }
+
+    if (body?.favoriteAlgorithms !== undefined) {
+      if (!Array.isArray(body.favoriteAlgorithms)) {
+        throw new BadRequestException(
+          'favoriteAlgorithms는 문자열 배열이어야 합니다.',
+        );
+      }
+      const validAlgorithms = await prisma.algorithm.findMany({
+        select: { type: true },
+      });
+      const validTypeSet = new Set(validAlgorithms.map((algo) => algo.type));
+      const seen = new Set<string>();
+      const normalized: string[] = [];
+      for (const raw of body.favoriteAlgorithms) {
+        if (typeof raw !== 'string') continue;
+        const trimmed = raw.trim();
+        if (!trimmed || seen.has(trimmed) || !validTypeSet.has(trimmed)) {
+          continue;
+        }
+        seen.add(trimmed);
+        normalized.push(trimmed);
+        if (normalized.length >= 50) break;
+      }
+      updateData.favoriteAlgorithms = normalized;
+    }
+
+    const updated =
+      Object.keys(updateData).length > 0
+        ? await prisma.user.update({
+            where: { id: userId },
+            data: updateData,
+            select: { showLiveLounge: true, favoriteAlgorithms: true },
+          })
+        : user;
+
+    const favoriteAlgorithms = Array.isArray(updated.favoriteAlgorithms)
+      ? updated.favoriteAlgorithms.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : null;
 
     return {
       success: true,
-      data: { showLiveLounge: nextShowLiveLounge },
+      data: {
+        showLiveLounge: updated.showLiveLounge ?? true,
+        favoriteAlgorithms,
+      },
     };
   }
 
