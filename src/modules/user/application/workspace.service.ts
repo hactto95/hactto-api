@@ -390,11 +390,70 @@ export class WorkspaceService {
     };
   }
 
+  private async promoteExistingCandidate(
+    userId: string,
+    targetEpisode: number,
+    comboKey: string,
+    existingMemo: string | null,
+    incomingMemo?: string,
+  ): Promise<{
+    item: PortfolioItemDto;
+    promoted: true;
+    newlyUnlockedAchievements: UnlockedAchievementEventDto[];
+  } | null> {
+    const trimmedMemo = incomingMemo?.trim() || null;
+    const casResult = await prisma.weeklyPortfolioItem.updateMany({
+      where: {
+        userId,
+        targetEpisode,
+        comboKey,
+        isPurchased: false,
+      },
+      data: {
+        isPurchased: true,
+        ...(!existingMemo && trimmedMemo ? { memo: trimmedMemo } : {}),
+      },
+    });
+
+    if (casResult.count === 0) {
+      return null;
+    }
+
+    const updated = await prisma.weeklyPortfolioItem.findUnique({
+      where: {
+        userId_targetEpisode_comboKey: {
+          userId,
+          targetEpisode,
+          comboKey,
+        },
+      },
+    });
+
+    if (!updated) {
+      return null;
+    }
+
+    const newlyUnlockedAchievements: UnlockedAchievementEventDto[] = [];
+    const buyUnlock = await this.achievementService.incrementProgress(
+      userId,
+      'PURCHASE_PLANNER',
+      1,
+    );
+    if (buyUnlock) newlyUnlockedAchievements.push(buyUnlock);
+
+    return {
+      item: this.toItemDto(updated),
+      promoted: true,
+      newlyUnlockedAchievements,
+    };
+  }
+
   async addPortfolioItem(
     userId: string,
     dto: CreatePortfolioItemDto,
   ): Promise<{
     item: PortfolioItemDto;
+    promoted?: boolean;
     newlyUnlockedAchievements: UnlockedAchievementEventDto[];
   }> {
     let normalized: number[];
@@ -407,6 +466,8 @@ export class WorkspaceService {
     const latestDrawnEpisode = await this.getLatestDrawnEpisode();
     const targetEpisode = dto.targetEpisode ?? latestDrawnEpisode + 1;
     const comboKey = buildComboKey(normalized);
+    const shouldPromoteCandidate =
+      dto.isPurchased === true && dto.promoteCandidateIfExists === true;
 
     const existing = await prisma.weeklyPortfolioItem.findUnique({
       where: {
@@ -419,23 +480,73 @@ export class WorkspaceService {
     });
 
     if (existing) {
+      if (shouldPromoteCandidate && !existing.isPurchased) {
+        const promotedResult = await this.promoteExistingCandidate(
+          userId,
+          targetEpisode,
+          comboKey,
+          existing.memo,
+          dto.memo,
+        );
+        if (promotedResult) {
+          return promotedResult;
+        }
+      }
+
       throw new ConflictException(
         `제 ${targetEpisode}회 내 조합에 이미 동일한 번호가 담겨 있습니다.`,
       );
     }
 
-    const created = await prisma.weeklyPortfolioItem.create({
-      data: {
-        userId,
-        targetEpisode,
-        numbers: normalized,
-        comboKey,
-        source: dto.source ?? 'MANUAL',
-        algorithmKey: dto.algorithmKey ?? null,
-        memo: dto.memo?.trim() || null,
-        isPurchased: dto.isPurchased ?? false,
-      },
-    });
+    let created;
+    try {
+      created = await prisma.weeklyPortfolioItem.create({
+        data: {
+          userId,
+          targetEpisode,
+          numbers: normalized,
+          comboKey,
+          source: dto.source ?? 'MANUAL',
+          algorithmKey: dto.algorithmKey ?? null,
+          memo: dto.memo?.trim() || null,
+          isPurchased: dto.isPurchased ?? false,
+        },
+      });
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? (err as { code?: string }).code
+          : undefined;
+      if (code === 'P2002') {
+        if (shouldPromoteCandidate) {
+          const raced = await prisma.weeklyPortfolioItem.findUnique({
+            where: {
+              userId_targetEpisode_comboKey: {
+                userId,
+                targetEpisode,
+                comboKey,
+              },
+            },
+          });
+          if (raced && !raced.isPurchased) {
+            const promotedResult = await this.promoteExistingCandidate(
+              userId,
+              targetEpisode,
+              comboKey,
+              raced.memo,
+              dto.memo,
+            );
+            if (promotedResult) {
+              return promotedResult;
+            }
+          }
+        }
+        throw new ConflictException(
+          `제 ${targetEpisode}회 내 조합에 이미 동일한 번호가 담겨 있습니다.`,
+        );
+      }
+      throw err;
+    }
 
     const newlyUnlockedAchievements: UnlockedAchievementEventDto[] = [];
 

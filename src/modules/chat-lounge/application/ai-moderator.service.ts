@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../../generated/prisma/client';
 import {
+  ChatLoungeSummaryDegradedRoom,
   ChatLoungeSummaryFailedRoom,
   SlackNotifierService,
 } from '../../../common/services/slack-notifier.service';
@@ -74,6 +75,7 @@ export interface DailySummaryProgressUpdate {
 
 export interface RunDailyRoomSummariesOptions {
   skipExistingRooms?: boolean;
+  notifySlackOnFailure?: boolean;
   onProgress?: (progress: DailySummaryProgressUpdate) => Promise<void> | void;
 }
 
@@ -376,6 +378,7 @@ export class AiModeratorService {
     let skippedRooms = 0;
     const summaryIds: string[] = [];
     const failedRooms: ChatLoungeSummaryFailedRoom[] = [];
+    const degradedRooms: ChatLoungeSummaryDegradedRoom[] = [];
     const skipExistingRooms = Boolean(
       options?.skipExistingRooms && !forceRoomId,
     );
@@ -558,6 +561,19 @@ export class AiModeratorService {
           summaryIds.push(savedSummary.id);
           processedRooms += 1;
 
+          if (
+            summaryOutput.modelName &&
+            summaryOutput.modelName !== config.geminiModel &&
+            summaryOutput.modelName !== 'pre-filter:skipped'
+          ) {
+            degradedRooms.push({
+              roomId: room.id,
+              roomTitle: room.title,
+              roomSlug: room.slug ?? '',
+              usedModel: summaryOutput.modelName,
+            });
+          }
+
           if (safety.safe) {
             const aiMessage = await prisma.chatMessage.create({
               data: {
@@ -594,7 +610,7 @@ export class AiModeratorService {
             roomId: room.id,
             roomTitle: room.title,
             roomSlug: room.slug ?? '',
-            error: errMsg.slice(0, 240),
+            error: errMsg.slice(0, 900),
           });
         }
 
@@ -612,13 +628,27 @@ export class AiModeratorService {
       }
     }
 
-    if (failedRooms.length > 0) {
+    const shouldNotifyFailure = options?.notifySlackOnFailure ?? true;
+    if (failedRooms.length > 0 && shouldNotifyFailure) {
       await this.slackNotifier?.notifyChatLoungeSummaryFailed({
         scope: 'ROOM_DAILY',
         round,
         summaryDate,
         modelName: config.geminiModel,
         failedRooms,
+      });
+    } else if (failedRooms.length > 0) {
+      this.logger.warn(
+        `Daily room summaries had ${failedRooms.length} failed room(s) for ${summaryDate}; Slack failure alert deferred to final catch-up`,
+      );
+    }
+
+    if (degradedRooms.length > 0) {
+      await this.slackNotifier?.notifyChatLoungeSummaryDegraded({
+        round,
+        summaryDate,
+        primaryModel: config.geminiModel,
+        degradedRooms,
       });
     }
 
