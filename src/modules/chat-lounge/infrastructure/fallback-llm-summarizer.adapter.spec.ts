@@ -72,8 +72,8 @@ describe('FallbackLlmSummarizerAdapter & SummaryPromptBuilder', () => {
       NODE_ENV: 'test',
       GEMINI_API_KEY: 'test-gemini-key',
       FALLBACK_LLM_API_KEY: 'test-groq-key',
+      GEMINI_FALLBACK_MODELS: '',
     };
-    delete process.env.GEMINI_FALLBACK_MODELS;
 
     geminiAdapter = {
       summarizeWithOptions: jest.fn(),
@@ -236,5 +236,148 @@ describe('FallbackLlmSummarizerAdapter & SummaryPromptBuilder', () => {
     expect(geminiAdapter.summarizeWithOptions).not.toHaveBeenCalled();
     expect(openAiAdapter.summarize).toHaveBeenCalledTimes(1);
     expect(result.modelName).toBe('fallback:llama-3.3-70b-versatile');
+  });
+
+  it('auto-includes default secondary Gemini models when GEMINI_FALLBACK_MODELS is unset', async () => {
+    delete process.env.GEMINI_FALLBACK_MODELS;
+    geminiAdapter.summarizeWithOptions
+      .mockRejectedValueOnce(
+        new LlmHttpError('Gemini', 'gemini-4-hydrogen', 503, 'High demand'),
+      )
+      .mockResolvedValueOnce({
+        ...sampleSuccess,
+        modelName: 'gemini-2.5-flash',
+      });
+
+    const result = await fallbackAdapter.summarize(baseInput);
+
+    expect(result.modelName).toBe('gemini-2.5-flash');
+    expect(geminiAdapter.summarizeWithOptions).toHaveBeenCalledTimes(2);
+    expect(geminiAdapter.summarizeWithOptions).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.objectContaining({
+        modelOverride: 'gemini-2.5-flash',
+        maxAttempts: 1,
+        thinkingLevel: 'off',
+      }),
+    );
+    expect(openAiAdapter.summarize).not.toHaveBeenCalled();
+  });
+
+  it('fails over across multiple OpenAI-compatible models without cooling down on general HTTP 400', async () => {
+    const multiOpenAi = {
+      isConfigured: jest.fn().mockReturnValue(true),
+      getModelName: jest.fn().mockReturnValue('openai/gpt-oss-120b'),
+      getCandidateModels: jest
+        .fn()
+        .mockReturnValue(['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']),
+      getTimeoutMs: jest.fn().mockReturnValue(30_000),
+      summarize: jest.fn(),
+      summarizeWithOptions: jest
+        .fn()
+        .mockRejectedValueOnce(
+          new LlmHttpError(
+            'FallbackLLM',
+            'openai/gpt-oss-120b',
+            400,
+            'invalid json_object request',
+          ),
+        )
+        .mockResolvedValueOnce({
+          ...sampleSuccess,
+          modelName: 'fallback:qwen/qwen3.8-27b',
+        }),
+    };
+
+    const adapter = new FallbackLlmSummarizerAdapter(
+      geminiAdapter as unknown as GeminiSummarizerAdapter,
+      multiOpenAi as unknown as OpenAiCompatibleSummarizerAdapter,
+      loungeRedis as unknown as LoungeRedisService,
+    );
+
+    geminiAdapter.summarizeWithOptions.mockRejectedValueOnce(
+      new LlmHttpError('Gemini', 'gemini-4-hydrogen', 503, 'High demand'),
+    );
+
+    const result = await adapter.summarize(baseInput);
+
+    expect(result.modelName).toBe('fallback:qwen/qwen3.8-27b');
+    expect(multiOpenAi.summarizeWithOptions).toHaveBeenCalledTimes(2);
+    // General 400 must NOT poison model cooldown
+    expect(loungeRedis.setLlmModelCooldown).not.toHaveBeenCalledWith(
+      'openai-compatible:openai/gpt-oss-120b',
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('places decommissioned HTTP 400 model into 1h cooldown and compacts all tier errors', async () => {
+    const multiOpenAi = {
+      isConfigured: jest.fn().mockReturnValue(true),
+      getModelName: jest.fn().mockReturnValue('old-model'),
+      getCandidateModels: jest.fn().mockReturnValue(['old-model']),
+      getTimeoutMs: jest.fn().mockReturnValue(30_000),
+      summarize: jest.fn(),
+      summarizeWithOptions: jest
+        .fn()
+        .mockRejectedValueOnce(
+          new LlmHttpError(
+            'FallbackLLM',
+            'old-model',
+            400,
+            'model_decommissioned: please migrate',
+          ),
+        ),
+    };
+
+    const adapter = new FallbackLlmSummarizerAdapter(
+      geminiAdapter as unknown as GeminiSummarizerAdapter,
+      multiOpenAi as unknown as OpenAiCompatibleSummarizerAdapter,
+      loungeRedis as unknown as LoungeRedisService,
+    );
+
+    geminiAdapter.summarizeWithOptions.mockRejectedValueOnce(
+      new LlmHttpError('Gemini', 'gemini-4-hydrogen', 503, 'A'.repeat(250)),
+    );
+
+    await expect(adapter.summarize(baseInput)).rejects.toThrow(
+      /\[gemini:gemini-4-hydrogen\].*\| \[openai-compatible:old-model\]/,
+    );
+    expect(loungeRedis.setLlmModelCooldown).toHaveBeenCalledWith(
+      'openai-compatible:old-model',
+      3600,
+      'http_400',
+    );
+  });
+
+  describe('OpenAiCompatibleSummarizerAdapter candidate isolation', () => {
+    it('recognizes GROQ_API_KEY and returns Groq multi-model chain by default', () => {
+      delete process.env.FALLBACK_LLM_API_KEY;
+      delete process.env.FALLBACK_LLM_BASE_URL;
+      delete process.env.FALLBACK_LLM_MODEL;
+      delete process.env.FALLBACK_LLM_SECONDARY_MODEL;
+      process.env.GROQ_API_KEY = 'groq-only-key';
+
+      const realAdapter = new OpenAiCompatibleSummarizerAdapter();
+      expect(realAdapter.isConfigured()).toBe(true);
+      expect(realAdapter.getCandidateModels()).toEqual([
+        'openai/gpt-oss-120b',
+        'qwen/qwen3.8-27b',
+        'openai/gpt-oss-20b',
+      ]);
+    });
+
+    it('omits hardcoded Groq models when custom non-Groq FALLBACK_LLM_BASE_URL is configured', () => {
+      process.env.FALLBACK_LLM_API_KEY = 'custom-key';
+      process.env.FALLBACK_LLM_BASE_URL = 'https://openrouter.ai/api/v1';
+      process.env.FALLBACK_LLM_MODEL = 'meta-llama/llama-3.3-70b-instruct';
+      delete process.env.FALLBACK_LLM_SECONDARY_MODEL;
+
+      const realAdapter = new OpenAiCompatibleSummarizerAdapter();
+      expect(realAdapter.getCandidateModels()).toEqual([
+        'meta-llama/llama-3.3-70b-instruct',
+      ]);
+    });
   });
 });

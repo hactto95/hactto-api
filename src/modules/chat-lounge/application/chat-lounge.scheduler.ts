@@ -16,14 +16,29 @@ export class ChatLoungeScheduler {
     private readonly loungeRedis: LoungeRedisService,
   ) {}
 
-  @Cron('0 0 23 * * *', { timeZone: 'Asia/Seoul' })
+  @Cron('0 2 23 * * *', { timeZone: 'Asia/Seoul' })
   async handleDailyRoomSummaries(): Promise<void> {
+    const kst = new Date(Date.now() + KST_OFFSET_MS);
+    const dateKey = `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
+
     try {
+      const acquired = await this.loungeRedis.acquireCronLock(
+        'daily-room-summary-primary',
+        dateKey,
+        180_000,
+      );
+      if (!acquired) {
+        this.logger.log(
+          `Skipping primary daily room summaries for ${dateKey}: lock already held`,
+        );
+        return;
+      }
+
       const result = await this.aiModeratorService.runDailyRoomSummaries(
-        undefined,
+        dateKey,
         undefined,
         false,
-        { skipExistingRooms: true },
+        { skipExistingRooms: true, notifySlackOnFailure: false },
       );
       this.logger.log(
         `Daily room summaries finished (date=${result.summaryDate}, processed=${result.processedRooms}, skippedRooms=${result.skippedRooms}, failedRooms=${result.failedRooms.length})`,
@@ -40,6 +55,7 @@ export class ChatLoungeScheduler {
     const kst = new Date(Date.now() + KST_OFFSET_MS);
     const dateKey = `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
     const slotKey = `${dateKey}:${String(kst.getUTCHours()).padStart(2, '0')}${String(kst.getUTCMinutes()).padStart(2, '0')}`;
+    const isFinalCatchUp = kst.getUTCMinutes() >= 45;
 
     try {
       const acquired = await this.loungeRedis.acquireCronLock(
@@ -58,10 +74,10 @@ export class ChatLoungeScheduler {
         dateKey,
         undefined,
         true,
-        { skipExistingRooms: true },
+        { skipExistingRooms: true, notifySlackOnFailure: isFinalCatchUp },
       );
       this.logger.log(
-        `Daily room summaries catch-up finished (slot=${slotKey}, processed=${result.processedRooms}, skippedRooms=${result.skippedRooms}, failedRooms=${result.failedRooms.length})`,
+        `Daily room summaries catch-up finished (slot=${slotKey}, final=${isFinalCatchUp}, processed=${result.processedRooms}, skippedRooms=${result.skippedRooms}, failedRooms=${result.failedRooms.length})`,
       );
     } catch (error) {
       this.logger.error(

@@ -20,9 +20,17 @@ import {
 } from './summary-prompt-builder';
 
 const COOLDOWN_SERVICE_UNAVAILABLE_SEC = 10 * 60; // 10 minutes (503 / 429 / 2x timeout)
-const COOLDOWN_MODEL_DEPRECATED_SEC = 60 * 60; // 1 hour (404 / 410)
-const SECONDARY_GEMINI_TIMEOUT_MS = 40 * 1000; // 40 seconds
+const COOLDOWN_MODEL_DEPRECATED_SEC = 60 * 60; // 1 hour (404 / 410 / decommissioned)
+const SECONDARY_GEMINI_TIMEOUT_MS = 35 * 1000; // 35 seconds
+const FALLBACK_OPENAI_TIMEOUT_MS = 30 * 1000; // 30 seconds
+const DEFAULT_ROOM_SUMMARY_DEADLINE_MS = 90 * 1000; // 90 seconds per room budget
+const MIN_REMAINING_BUDGET_MS = 5 * 1000;
 const CONSECUTIVE_TIMEOUT_THRESHOLD = 2;
+const DEFAULT_GEMINI_FALLBACK_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+];
+const MAX_TIER_ERROR_CHARS = 140;
 
 interface CandidateTier {
   key: string;
@@ -59,11 +67,16 @@ export class FallbackLlmSummarizerAdapter implements ILlmSummarizerPort {
         isPrimary: true,
       });
 
-      const extraGeminiRaw = process.env.GEMINI_FALLBACK_MODELS?.trim() || '';
-      const extraGeminiModels = extraGeminiRaw
-        .split(',')
-        .map((m) => m.trim())
-        .filter((m) => m.length > 0 && !seenGeminiModels.has(m));
+      const envFallbackRaw = process.env.GEMINI_FALLBACK_MODELS;
+      const extraGeminiModels =
+        envFallbackRaw !== undefined
+          ? envFallbackRaw
+              .split(',')
+              .map((m) => m.trim())
+              .filter((m) => m.length > 0 && !seenGeminiModels.has(m))
+          : DEFAULT_GEMINI_FALLBACK_MODELS.filter(
+              (m) => !seenGeminiModels.has(m),
+            );
 
       for (const fallbackModel of extraGeminiModels) {
         seenGeminiModels.add(fallbackModel);
@@ -77,16 +90,41 @@ export class FallbackLlmSummarizerAdapter implements ILlmSummarizerPort {
     }
 
     if (this.openAiCompatibleAdapter.isConfigured()) {
-      const fallbackModel = this.openAiCompatibleAdapter.getModelName();
-      candidates.push({
-        key: `openai-compatible:${fallbackModel}`,
-        provider: 'openai-compatible',
-        model: fallbackModel,
-        isPrimary: candidates.length === 0,
-      });
+      const openAiModels =
+        typeof this.openAiCompatibleAdapter.getCandidateModels === 'function'
+          ? this.openAiCompatibleAdapter.getCandidateModels()
+          : [this.openAiCompatibleAdapter.getModelName()];
+
+      for (const fallbackModel of openAiModels) {
+        candidates.push({
+          key: `openai-compatible:${fallbackModel}`,
+          provider: 'openai-compatible',
+          model: fallbackModel,
+          isPrimary: candidates.length === 0,
+        });
+      }
     }
 
     return candidates;
+  }
+
+  private getDeadlineBudgetMs(): number {
+    const raw = process.env.LOUNGE_SUMMARY_DEADLINE_MS?.trim();
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= MIN_REMAINING_BUDGET_MS) {
+        return Math.floor(parsed);
+      }
+    }
+    return DEFAULT_ROOM_SUMMARY_DEADLINE_MS;
+  }
+
+  private compactTierError(errMsg: string): string {
+    const singleLine = errMsg.replace(/\s+/g, ' ').trim();
+    if (singleLine.length <= MAX_TIER_ERROR_CHARS) {
+      return singleLine;
+    }
+    return `${singleLine.slice(0, MAX_TIER_ERROR_CHARS - 1)}…`;
   }
 
   async summarize(input: SummarizeInput): Promise<SummarizeOutput> {
@@ -160,15 +198,28 @@ export class FallbackLlmSummarizerAdapter implements ILlmSummarizerPort {
     }
 
     const errors: string[] = [];
+    const deadlineAt = Date.now() + this.getDeadlineBudgetMs();
 
     for (const candidate of executionOrder) {
+      const remainingMs = deadlineAt - Date.now();
+      if (errors.length > 0 && remainingMs < MIN_REMAINING_BUDGET_MS) {
+        errors.push(
+          `[budget] Remaining deadline budget exhausted (${Math.max(0, remainingMs)}ms left), skipped remaining tier(s)`,
+        );
+        break;
+      }
+
       try {
-        const result = await this.executeCandidate(candidate, effectiveInput);
+        const result = await this.executeCandidate(
+          candidate,
+          effectiveInput,
+          remainingMs,
+        );
         await this.loungeRedis.resetLlmTimeoutCount(candidate.key);
         return result;
       } catch (err: unknown) {
         const errMsg = err instanceof Error ? err.message : String(err);
-        errors.push(`[${candidate.key}] ${errMsg}`);
+        errors.push(`[${candidate.key}] ${this.compactTierError(errMsg)}`);
         await this.recordFailureAndCooldown(candidate, err);
         this.logger.warn(
           `LLM tier failed (${candidate.key}) for room=${effectiveInput.roomSlug ?? 'global'}: ${errMsg}`,
@@ -184,15 +235,39 @@ export class FallbackLlmSummarizerAdapter implements ILlmSummarizerPort {
   private async executeCandidate(
     candidate: CandidateTier,
     input: SummarizeInput,
+    remainingBudgetMs: number,
   ): Promise<SummarizeOutput> {
     if (candidate.provider === 'gemini') {
+      const baseTimeoutMs = candidate.isPrimary
+        ? this.geminiAdapter.getTimeoutMs()
+        : SECONDARY_GEMINI_TIMEOUT_MS;
+      const effectiveTimeoutMs = Math.max(
+        MIN_REMAINING_BUDGET_MS,
+        Math.min(baseTimeoutMs, remainingBudgetMs),
+      );
       return this.geminiAdapter.summarizeWithOptions(input, {
         modelOverride: candidate.model,
-        timeoutMs: candidate.isPrimary
-          ? this.geminiAdapter.getTimeoutMs()
-          : SECONDARY_GEMINI_TIMEOUT_MS,
+        timeoutMs: effectiveTimeoutMs,
         thinkingLevel: candidate.isPrimary ? input.thinkingLevel : 'off',
-        maxAttempts: 2,
+        maxAttempts: candidate.isPrimary ? 2 : 1,
+      });
+    }
+
+    if (
+      typeof this.openAiCompatibleAdapter.summarizeWithOptions === 'function'
+    ) {
+      const baseTimeoutMs =
+        typeof this.openAiCompatibleAdapter.getTimeoutMs === 'function'
+          ? this.openAiCompatibleAdapter.getTimeoutMs()
+          : FALLBACK_OPENAI_TIMEOUT_MS;
+      const effectiveTimeoutMs = Math.max(
+        MIN_REMAINING_BUDGET_MS,
+        Math.min(baseTimeoutMs, remainingBudgetMs),
+      );
+      return this.openAiCompatibleAdapter.summarizeWithOptions(input, {
+        modelOverride: candidate.model,
+        timeoutMs: effectiveTimeoutMs,
+        maxAttempts: candidate.isPrimary ? 2 : 1,
       });
     }
 
@@ -204,7 +279,15 @@ export class FallbackLlmSummarizerAdapter implements ILlmSummarizerPort {
     err: unknown,
   ): Promise<void> {
     if (err instanceof LlmHttpError) {
-      if (err.status === 404 || err.status === 410) {
+      const lowerDetail = (err.detail || err.message || '').toLowerCase();
+      const isDecommissioned =
+        err.status === 404 ||
+        err.status === 410 ||
+        (err.status === 400 &&
+          (lowerDetail.includes('decommissioned') ||
+            lowerDetail.includes('model_not_found')));
+
+      if (isDecommissioned) {
         this.logger.error(
           `Model ${candidate.key} returned HTTP ${err.status} (deprecated/not found); placing in 1h cooldown`,
         );
@@ -223,6 +306,8 @@ export class FallbackLlmSummarizerAdapter implements ILlmSummarizerPort {
         );
         return;
       }
+      // General HTTP 400 (prompt/schema/request error) fails over without poisoning model cooldown
+      return;
     }
 
     if (
