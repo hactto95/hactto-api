@@ -66,6 +66,13 @@ export interface ChatLoungeSummaryFailedRoom {
   error: string;
 }
 
+export interface ChatLoungeSummaryDegradedRoom {
+  roomId: string;
+  roomTitle: string;
+  roomSlug: string;
+  usedModel: string;
+}
+
 export interface ChatLoungeSummaryFailedNotification {
   scope: 'ROOM_DAILY' | 'GLOBAL_PRE_DRAW';
   round: number;
@@ -73,6 +80,13 @@ export interface ChatLoungeSummaryFailedNotification {
   modelName: string;
   failedRooms?: ChatLoungeSummaryFailedRoom[];
   errorMessage?: string;
+}
+
+export interface ChatLoungeSummaryDegradedNotification {
+  round: number;
+  summaryDate: string;
+  primaryModel: string;
+  degradedRooms: ChatLoungeSummaryDegradedRoom[];
 }
 
 const SHORTS_DAY_TYPE_LABELS: Record<string, string> = {
@@ -781,6 +795,12 @@ export class SlackNotifierService {
             .join('\n')
         : `• ${data.errorMessage || '알 수 없는 오류'}`;
 
+    const rawSectionText = `*대상 회차:* 제 ${data.round}회 (${data.summaryDate})\n*모델:* \`${data.modelName}\`\n*발생 시각:* ${nowKst}\n\n*실패 내역:*\n${failedDetails}`;
+    const sectionText =
+      rawSectionText.length > 2800
+        ? `${rawSectionText.slice(0, 2785)}\n…(이하 생략)`
+        : rawSectionText;
+
     const payload = {
       text: `${headerText} (제 ${data.round}회 / ${data.summaryDate})`,
       blocks: [
@@ -796,7 +816,7 @@ export class SlackNotifierService {
           type: 'section',
           text: {
             type: 'mrkdwn',
-            text: `*대상 회차:* 제 ${data.round}회 (${data.summaryDate})\n*모델:* \`${data.modelName}\`\n*발생 시각:* ${nowKst}\n\n*실패 내역:*\n${failedDetails}`,
+            text: sectionText,
           },
         },
         {
@@ -828,6 +848,84 @@ export class SlackNotifierService {
     } catch (err) {
       this.logger.error(
         'Failed to send chat lounge summary failure Slack notification:',
+        err,
+      );
+      return false;
+    }
+  }
+
+  async notifyChatLoungeSummaryDegraded(
+    data: ChatLoungeSummaryDegradedNotification,
+  ): Promise<boolean> {
+    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+    if (!webhookUrl || data.degradedRooms.length === 0) {
+      return false;
+    }
+
+    const nowKst = new Date().toLocaleString('ko-KR', {
+      timeZone: 'Asia/Seoul',
+    });
+    const adminUrl = this.buildAdminUrl('CHAT_LOUNGE');
+    const headerText = '⚠️ 로또 토론방 AI 요약 폴백 모델 전환 안내';
+    const roomLines = data.degradedRooms
+      .map(
+        (r) =>
+          `• *${r.roomTitle}* (\`${r.roomSlug}\`): \`${r.usedModel}\`로 요약 완료`,
+      )
+      .join('\n');
+
+    const rawSectionText = `*대상 회차:* 제 ${data.round}회 (${data.summaryDate})\n*주 모델:* \`${data.primaryModel}\` (일시 장애로 보조 모델 자동 전환)\n*발생 시각:* ${nowKst}\n\n*전환 완료 방:*\n${roomLines}`;
+    const sectionText =
+      rawSectionText.length > 2800
+        ? `${rawSectionText.slice(0, 2785)}\n…(이하 생략)`
+        : rawSectionText;
+
+    const payload = {
+      text: `${headerText} (제 ${data.round}회 / ${data.summaryDate})`,
+      blocks: [
+        {
+          type: 'header',
+          text: {
+            type: 'plain_text',
+            text: headerText,
+            emoji: true,
+          },
+        },
+        {
+          type: 'section',
+          text: {
+            type: 'mrkdwn',
+            text: sectionText,
+          },
+        },
+        {
+          type: 'actions',
+          elements: [
+            {
+              type: 'button',
+              text: {
+                type: 'plain_text',
+                text: '토론방 관리 확인',
+                emoji: false,
+              },
+              url: adminUrl,
+            },
+          ],
+        },
+      ],
+    };
+
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch (err) {
+      this.logger.error(
+        'Failed to send chat lounge summary degraded Slack notification:',
         err,
       );
       return false;

@@ -46,6 +46,10 @@ export class CreatePortfolioItemDto {
   @IsOptional()
   @IsBoolean()
   isPurchased?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  promoteCandidateIfExists?: boolean;
 }
 
 export class UpdatePortfolioItemDto {

@@ -16,7 +16,15 @@ import {
 
 export const DEFAULT_FALLBACK_LLM_BASE_URL = 'https://api.groq.com/openai/v1';
 export const DEFAULT_FALLBACK_LLM_MODEL = 'openai/gpt-oss-120b';
+export const DEFAULT_FALLBACK_LLM_SECONDARY_MODEL = 'qwen/qwen3.8-27b';
+export const DEFAULT_FALLBACK_LLM_TERTIARY_MODEL = 'openai/gpt-oss-20b';
 export const DEFAULT_FALLBACK_LLM_TIMEOUT_MS = 35 * 1000; // 35 seconds
+
+export interface OpenAiCompatibleSummarizeOptions {
+  modelOverride?: string;
+  timeoutMs?: number;
+  maxAttempts?: number;
+}
 
 export class OpenAiCompatibleTimeoutError extends Error {
   constructor(
@@ -64,7 +72,9 @@ export class OpenAiCompatibleSummarizerAdapter
   }
 
   getApiKey(): string | null {
-    const key = process.env.FALLBACK_LLM_API_KEY?.trim();
+    const key =
+      process.env.FALLBACK_LLM_API_KEY?.trim() ||
+      process.env.GROQ_API_KEY?.trim();
     return key && key.length > 0 ? key : null;
   }
 
@@ -78,9 +88,34 @@ export class OpenAiCompatibleSummarizerAdapter
     return url.replace(/\/+$/, '');
   }
 
+  isGroqBaseUrl(): boolean {
+    return this.getBaseUrl().toLowerCase().includes('api.groq.com');
+  }
+
   getModelName(): string {
     const raw = process.env.FALLBACK_LLM_MODEL?.trim();
     return raw && raw.length > 0 ? raw : DEFAULT_FALLBACK_LLM_MODEL;
+  }
+
+  getCandidateModels(): string[] {
+    const configured = [
+      process.env.FALLBACK_LLM_MODEL?.trim(),
+      process.env.FALLBACK_LLM_SECONDARY_MODEL?.trim(),
+    ].filter((m): m is string => Boolean(m && m.length > 0));
+
+    if (!this.isGroqBaseUrl()) {
+      return configured.length > 0
+        ? Array.from(new Set(configured))
+        : [DEFAULT_FALLBACK_LLM_MODEL];
+    }
+
+    const candidates = [
+      ...configured,
+      DEFAULT_FALLBACK_LLM_MODEL,
+      DEFAULT_FALLBACK_LLM_SECONDARY_MODEL,
+      DEFAULT_FALLBACK_LLM_TERTIARY_MODEL,
+    ];
+    return Array.from(new Set(candidates));
   }
 
   getTimeoutMs(): number {
@@ -96,16 +131,24 @@ export class OpenAiCompatibleSummarizerAdapter
   }
 
   async summarize(input: SummarizeInput): Promise<SummarizeOutput> {
+    return this.summarizeWithOptions(input);
+  }
+
+  async summarizeWithOptions(
+    input: SummarizeInput,
+    options?: OpenAiCompatibleSummarizeOptions,
+  ): Promise<SummarizeOutput> {
     const apiKey = this.getApiKey();
     if (!apiKey) {
       throw new Error(
-        'FALLBACK_LLM_API_KEY is not configured in environment variables.',
+        'FALLBACK_LLM_API_KEY (or GROQ_API_KEY) is not configured in environment variables.',
       );
     }
 
     const baseUrl = this.getBaseUrl();
-    const model = this.getModelName();
-    const timeoutMs = this.getTimeoutMs();
+    const model = options?.modelOverride?.trim() || this.getModelName();
+    const timeoutMs = options?.timeoutMs ?? this.getTimeoutMs();
+    const maxAttempts = options?.maxAttempts ?? 2;
     const systemPrompt = buildSummarySystemPrompt(input);
     const userPrompt = buildSummaryUserPrompt(input);
     const startedAt = Date.now();
@@ -117,7 +160,7 @@ export class OpenAiCompatibleSummarizerAdapter
       systemPrompt,
       userPrompt,
       timeoutMs,
-      2,
+      maxAttempts,
     );
 
     const data = JSON.parse(response.bodyText) as ChatCompletionPayload;
